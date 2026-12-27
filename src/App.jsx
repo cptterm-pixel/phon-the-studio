@@ -4695,6 +4695,7 @@ function SectionOneDisplay({
                   return (
                     <div
                       key={qIdx}
+                      data-scroll-anchor={`${imageId}_b${bIdx}_q${qIdx}`}
                       className={`p-3.5 rounded-xl border space-y-2.5 ${
                         isDark
                           ? 'border-slate-800 bg-slate-950/35'
@@ -4764,7 +4765,7 @@ function SectionOneDisplay({
           return (
             <div key={`b-${bIdx}`} className="space-y-4">
               {pairs.map((pair, pIdx) => (
-                <div key={pIdx}>
+                <div key={pIdx} data-scroll-anchor={`${imageId}_b${bIdx}_p${pIdx}`}>
                   {renderInteractiveLine(pair.zh, `b${bIdx}_p${pIdx}`, pair.pinyin)}
                   {renderViSubline(pair.vi)}
                 </div>
@@ -4914,6 +4915,7 @@ function DichPhonTheApp() {
   const step3TabsRef = useRef(null);
   const toastTimerRef = useRef(null);
   const autoFixedViImagesRef = useRef(new Set());
+  const scrollAnchorRef = useRef(null);
 
   const saveHistoryRef = useRef(saveHistoryEnabled);
   const savedBatchIdsRef = useRef(savedBatchIds);
@@ -5028,6 +5030,64 @@ function DichPhonTheApp() {
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
+
+  // Ghi nhớ vị trí câu/mục đang nằm trong tầm mắt ngay dưới thanh đóng băng
+  const captureScrollAnchor = useCallback(() => {
+    if (typeof window === 'undefined' || step !== 3) {
+      scrollAnchorRef.current = null;
+      return;
+    }
+    const nodes = document.querySelectorAll('[data-scroll-anchor]');
+    if (!nodes.length) {
+      scrollAnchorRef.current = null;
+      return;
+    }
+    const visibleTop = headerHeight + (settings.stickyToolbar ? step3BarHeight : 0) + 56;
+    const focusY = visibleTop + 28;
+    let bestEl = null;
+    let bestScore = Infinity;
+
+    for (const el of nodes) {
+      const rect = el.getBoundingClientRect();
+      if (rect.height <= 0) continue;
+      if (rect.bottom < visibleTop || rect.top > window.innerHeight - 20) continue;
+      const score = Math.abs(rect.top - focusY);
+      if (score < bestScore) {
+        bestScore = score;
+        bestEl = el;
+      }
+    }
+
+    if (bestEl) {
+      scrollAnchorRef.current = {
+        key: bestEl.getAttribute('data-scroll-anchor'),
+        top: bestEl.getBoundingClientRect().top,
+      };
+    } else {
+      scrollAnchorRef.current = null;
+    }
+  }, [step, headerHeight, settings.stickyToolbar, step3BarHeight]);
+
+  // Tự động bù scroll ngay trước khi trình duyệt vẽ lại để câu đang đọc đứng yên đúng chỗ cũ
+  useLayoutEffect(() => {
+    const anchor = scrollAnchorRef.current;
+    if (!anchor) return;
+    scrollAnchorRef.current = null;
+    const escapedKey = anchor.key.replace(/"/g, '\\"');
+    const el = document.querySelector(`[data-scroll-anchor="${escapedKey}"]`);
+    if (!el) return;
+    const newTop = el.getBoundingClientRect().top;
+    const delta = newTop - anchor.top;
+    if (Math.abs(delta) > 1) {
+      window.scrollBy({ top: delta, behavior: 'instant' });
+    }
+  }, [
+    settings.showTranslation,
+    settings.showPinyin,
+    settings.pinyinDisplay,
+    settings.layoutMode,
+    settings.fontSize,
+  ]);
 
   const activeBatch = useMemo(
     () => batches.find((b) => b.id === activeBatchId) || batches[0] || null,
@@ -6132,26 +6192,11 @@ function DichPhonTheApp() {
                 isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
               }`}
             >
-              <div className="space-y-2">
-                <label className="flex items-center gap-2 text-xs sm:text-sm cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(activeBatch?.isSequential)}
-                    onChange={(e) =>
-                      updateActiveBatch((b) => ({ ...b, isSequential: e.target.checked }))
-                    }
-                    className="accent-indigo-500 w-4 h-4"
-                  />
-                  <span>Các ảnh là trang liên tiếp của cùng 1 tài liệu (đồng nhất thuật ngữ)</span>
-                </label>
-                <div className="flex flex-wrap items-center gap-2">
-                  {renderSaveHistoryToggle(true)}
-                  {!isActiveBatchSaved && images.length > 0 ? (
-                    <span
-                      className={`text-[11px] font-medium ${
-                        saveHistoryEnabled ? 'text-emerald-400' : 'opacity-70'
-                      }`}
-                    >
+              <div className="flex flex-wrap items-center gap-2">
+                {renderSaveHistoryToggle(false)}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {draftBatch ? (
+                    <span className="text-[11px] opacity-75">
                       •{' '}
                       {saveHistoryEnabled
                         ? 'Sẽ lưu khi bấm "Đợt mới"'
@@ -6500,7 +6545,7 @@ function DichPhonTheApp() {
                                   im.status === 'processing'
                                     ? 'bg-sky-400 animate-pulse'
                                     : im.status === 'error'
-                                    ? 'bg-rose-500'
+                                    ? 'bg-rose-400'
                                     : missingPy
                                     ? 'bg-amber-400'
                                     : im.status === 'done'
@@ -6739,13 +6784,15 @@ function DichPhonTheApp() {
                       >
                         {showOriginalInResults && (
                           <div
-                            className={`xl:col-span-5 rounded-2xl border p-3 space-y-2 h-fit xl:sticky xl:z-10 no-print ${
-                              isDark
-                                ? 'bg-slate-900 border-slate-800'
-                                : 'bg-white border-slate-200'
+                            className={`xl:col-span-5 rounded-2xl border p-3 space-y-2 h-fit xl:sticky ${
+                              isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
                             }`}
                             style={{
-                              top: `${headerHeight + (settings.stickyToolbar ? step3BarHeight : 0) + 12}px`,
+                              top: `${
+                                headerHeight +
+                                (settings.stickyToolbar ? step3BarHeight : 0) +
+                                12
+                              }px`,
                             }}
                           >
                             <div className="flex items-center justify-between gap-2">
@@ -6761,36 +6808,16 @@ function DichPhonTheApp() {
                                   onClick={() => setPreviewImage(im)}
                                   className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
                                     isDark
-                                      ? 'bg-indigo-600/25 text-indigo-300 hover:bg-indigo-600/40'
-                                      : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
-                                  }`}
-                                  title="Phóng to ảnh (hỗ trợ cuộn chuột)"
-                                >
-                                  <ZoomIn className="w-3.5 h-3.5" />
-                                  Phóng to
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setEditingImage({ image: im, allowRescan: true })
-                                  }
-                                  className={`p-1.5 rounded-lg cursor-pointer ${
-                                    isDark
                                       ? 'bg-slate-800 hover:bg-slate-700'
                                       : 'bg-slate-100 hover:bg-slate-200'
                                   }`}
-                                  title="Cắt / Chỉnh ảnh"
                                 >
-                                  <Crop className="w-3.5 h-3.5" />
+                                  <Maximize2 className="w-3 h-3" /> Phóng to
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setShowOriginalInResults(false)}
-                                  className={`p-1.5 rounded-lg cursor-pointer ${
-                                    isDark
-                                      ? 'bg-slate-800 hover:bg-slate-700 text-slate-300'
-                                      : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
-                                  }`}
+                                  className="p-1 rounded-lg opacity-70 hover:opacity-100 cursor-pointer"
                                   title="Ẩn ảnh gốc"
                                 >
                                   <X className="w-3.5 h-3.5" />
@@ -6832,25 +6859,29 @@ function DichPhonTheApp() {
                               isScrolled={isScrolled}
                               isMultiView={showAllResults}
                               activeLinkedGroupKey={
-                                vocabPopup?.imageId === im.id
+                                vocabPopup && vocabPopup.imageId === im.id
                                   ? vocabPopup.linkedGroupKey
                                   : null
                               }
-                              onTogglePinyin={() =>
-                                setSettings((s) => ({ ...s, showPinyin: !s.showPinyin }))
-                              }
-                              onChangePinyinDisplay={(m) =>
-                                setSettings((s) => ({ ...s, pinyinDisplay: m, showPinyin: true }))
-                              }
-                              onToggleTranslation={() =>
+                              onTogglePinyin={() => {
+                                captureScrollAnchor();
+                                setSettings((s) => ({ ...s, showPinyin: !s.showPinyin }));
+                              }}
+                              onChangePinyinDisplay={(m) => {
+                                captureScrollAnchor();
+                                setSettings((s) => ({ ...s, pinyinDisplay: m, showPinyin: true }));
+                              }}
+                              onToggleTranslation={() => {
+                                captureScrollAnchor();
                                 setSettings((s) => ({
                                   ...s,
                                   showTranslation: !s.showTranslation,
-                                }))
-                              }
-                              onChangeLayoutMode={(lm) =>
-                                setSettings((s) => ({ ...s, layoutMode: lm }))
-                              }
+                                }));
+                              }}
+                              onChangeLayoutMode={(lm) => {
+                                captureScrollAnchor();
+                                setSettings((s) => ({ ...s, layoutMode: lm }));
+                              }}
                               onCopyRaw={() =>
                                 handleCopyText(
                                   im.rawText,
