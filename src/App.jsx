@@ -58,6 +58,7 @@ import {
   Wand2,
   ArrowRight,
   ArrowLeft,
+  ArrowUp,
   Info,
   ShieldAlert,
   FileJson,
@@ -76,6 +77,7 @@ const REQUEST_TIMEOUT_MS = 90000;
 const STORAGE_KEYS = {
   settings: 'dich_phon_the_settings_v1',
   concurrencyMigratedV3: 'dich_phon_the_concurrency_v3',
+  fontSizeMigratedV26: 'dich_phon_the_font_size_v26',
   popupSize: 'dich_phon_the_popup_size_v1',
 };
 
@@ -123,8 +125,9 @@ const DEFAULT_SETTINGS = {
   pinyinDisplay: 'line', // 'line' (dòng riêng dễ copy) | 'ruby' (trên từng chữ)
   showTranslation: true,
   layoutMode: 'auto', // 'auto' | '1col' | '2col' | '3col' | 'raw'
+  stickyToolbar: true, // Đóng băng thanh điều hướng ảnh & công cụ Pinyin/Nghĩa khi cuộn
   theme: 'dark', // 'dark' | 'light'
-  fontSize: 20, // 14 - 32
+  fontSize: 26, // 14 - 32
 };
 
 // Mẫu phát hiện từ loại không có nghĩa (dấu câu / ký hiệu / số đánh thứ tự)
@@ -3878,6 +3881,7 @@ function VocabPopupWindow({
 
 function SectionOneDisplay({
   imageId,
+  imageLabel,
   rawText,
   translation,
   showPinyin,
@@ -3886,6 +3890,10 @@ function SectionOneDisplay({
   layoutMode,
   fontSize,
   isDark,
+  stickyToolbar,
+  stickyTopOffset,
+  isScrolled,
+  isMultiView,
   activeLinkedGroupKey,
   onTogglePinyin,
   onChangePinyinDisplay,
@@ -4332,13 +4340,13 @@ function SectionOneDisplay({
 
   return (
     <div
-      className={`rounded-2xl border overflow-hidden ${
+      className={`rounded-2xl border ${
         isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200 shadow-sm'
       }`}
     >
       {/* Hàng 1: Tiêu đề (không còn số 1.) & các nhãn trạng thái */}
       <div
-        className={`px-4 py-3 flex flex-wrap items-center justify-between gap-2 border-b ${
+        className={`rounded-t-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 border-b ${
           isDark ? 'bg-slate-950/60 border-slate-800' : 'bg-slate-50 border-slate-200'
         }`}
       >
@@ -4425,13 +4433,21 @@ function SectionOneDisplay({
         </div>
       </div>
 
-      {/* Hàng 2 CỐ ĐỊNH: Toàn bộ phím tác vụ Pinyin, Dòng riêng/Trên chữ, Nghĩa Việt, Bố cục & Copy */}
+      {/* Hàng 2 CỐ ĐỊNH & ĐÓNG BĂNG KHI CUỘN: Pinyin, Dòng riêng/Trên chữ, Nghĩa Việt, Bố cục & Copy */}
       <div
-        className={`px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 border-b no-print ${
-          isDark ? 'bg-slate-900 border-slate-800' : 'bg-slate-50/70 border-slate-200'
+        className={`px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 border-b no-print transition-shadow ${
+          stickyToolbar ? 'sticky z-20 sticky-toolbar-freeze' : ''
+        } ${stickyToolbar && isScrolled ? 'shadow-lg' : ''} ${
+          isDark ? 'bg-slate-900 border-slate-800' : 'bg-slate-50 border-slate-200'
         }`}
+        style={stickyToolbar ? { top: `${stickyTopOffset}px` } : undefined}
       >
         <div className="flex flex-wrap items-center gap-2">
+          {stickyToolbar && isScrolled && isMultiView && imageLabel && (
+            <span className="px-2 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-bold shrink-0">
+              {imageLabel}
+            </span>
+          )}
           {/* Bật/tắt Pinyin */}
           <button
             type="button"
@@ -4537,7 +4553,7 @@ function SectionOneDisplay({
       </div>
 
       {/* Thân nội dung */}
-      <div className="p-4 sm:p-5 space-y-6">
+      <div className="rounded-b-2xl p-4 sm:p-5 space-y-6">
         {blocks.map((block, bIdx) => {
           // Tiêu đề
           if (block.type === 'heading') {
@@ -4803,13 +4819,23 @@ function loadInitialSettings() {
       localStorage.setItem(STORAGE_KEYS.concurrencyMigratedV3, '1');
     }
     if (!Number.isFinite(merged.fontSize) || merged.fontSize < 14 || merged.fontSize > 32) {
-      merged.fontSize = 20;
+      merged.fontSize = 26;
+    }
+    // Tự nâng cấp một lần từ cỡ chữ mặc định cũ (20) lên mặc định mới (26)
+    if (!localStorage.getItem(STORAGE_KEYS.fontSizeMigratedV26)) {
+      if (merged.fontSize === 20) {
+        merged.fontSize = 26;
+      }
+      localStorage.setItem(STORAGE_KEYS.fontSizeMigratedV26, '1');
     }
     if (!['line', 'ruby'].includes(merged.pinyinDisplay)) {
       merged.pinyinDisplay = 'line';
     }
     if (!['auto', '1col', '2col', '3col', 'raw'].includes(merged.layoutMode)) {
       merged.layoutMode = 'auto';
+    }
+    if (typeof merged.stickyToolbar !== 'boolean') {
+      merged.stickyToolbar = true;
     }
     return merged;
   } catch {
@@ -4869,6 +4895,10 @@ function DichPhonTheApp() {
   const [fixingPinyinIds, setFixingPinyinIds] = useState({});
   const [fixingVocabIds, setFixingVocabIds] = useState({});
   const [fixingViIds, setFixingViIds] = useState({});
+  const [headerHeight, setHeaderHeight] = useState(96);
+  const [step3BarHeight, setStep3BarHeight] = useState(0);
+  const [isScrolled, setIsScrolled] = useState(false);
+  const [showScrollTop, setShowScrollTop] = useState(false);
 
   // Trạng thái cửa sổ tra từ nổi
   const [vocabPopup, setVocabPopup] = useState(null); // { imageId, entry, linkedGroupKey }
@@ -4878,6 +4908,8 @@ function DichPhonTheApp() {
 
   const fileInputRef = useRef(null);
   const cameraInputRef = useRef(null);
+  const headerRef = useRef(null);
+  const step3StickyRef = useRef(null);
   const step2TabsRef = useRef(null);
   const step3TabsRef = useRef(null);
   const toastTimerRef = useRef(null);
@@ -4966,19 +4998,35 @@ function DichPhonTheApp() {
     }
   }, [popupSize]);
 
-  // Cảnh báo nhẹ khi lỡ đóng/F5 tab lúc đang BẬT Lưu lịch sử và đợt nháp có ảnh chưa bấm "Đợt mới"
+  // Theo dõi chiều cao thực tế của Header để đóng băng thanh công cụ Bước 3 chính xác (không che/hở chữ)
   useEffect(() => {
-    const onBeforeUnload = (e) => {
-      const draft = batchesRef.current.find(
-        (b) => !savedBatchIdsRef.current.has(b.id) && (b.images?.length || 0) > 0
-      );
-      if (saveHistoryRef.current && draft) {
-        e.preventDefault();
-        e.returnValue = '';
-      }
+    const el = headerRef.current;
+    if (!el) return;
+    const update = () => setHeaderHeight(Math.round(el.getBoundingClientRect().height));
+    update();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', update);
+      return () => window.removeEventListener('resize', update);
+    }
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    window.addEventListener('resize', update);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', update);
     };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, []);
+
+  // Theo dõi vị trí cuộn trang để thêm bóng đổ cho thanh đóng băng & hiện nút Lên đầu trang
+  useEffect(() => {
+    const onScroll = () => {
+      const y = window.scrollY || 0;
+      setIsScrolled(y > 24);
+      setShowScrollTop(y > 320);
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
   const activeBatch = useMemo(
@@ -5619,6 +5667,7 @@ function DichPhonTheApp() {
     settings.pinyinDisplay,
     settings.showTranslation,
     settings.layoutMode,
+    settings.stickyToolbar,
     settings.theme,
     settings.fontSize,
   ]);
@@ -5697,28 +5746,85 @@ function DichPhonTheApp() {
     ref.current?.scrollBy({ left: delta, behavior: 'smooth' });
   };
 
-  // Nút đồng bộ Lưu lịch sử / Không lưu lịch sử (xuất hiện ở Header, Bước 1, 2, 3)
+  // Chuyển tab ảnh ở Bước 3 và tự cuộn mượt lên đầu nếu đang đọc sâu phía dưới
+  const handleSelectStep3Image = useCallback((idx, disableAll = true) => {
+    setSelectedImageIdx(idx);
+    if (disableAll) setShowAllResults(false);
+    if ((window.scrollY || 0) > 120) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
+
+  // Đo chiều cao thực tế thanh điều hướng ảnh ở Bước 3 để gắn hàng nút Pinyin/Nghĩa ngay bên dưới
+  useEffect(() => {
+    if (step !== 3 || !settings.stickyToolbar) {
+      setStep3BarHeight(0);
+      return;
+    }
+    const el = step3StickyRef.current;
+    if (!el) {
+      setStep3BarHeight(0);
+      return;
+    }
+    const update = () => setStep3BarHeight(Math.round(el.getBoundingClientRect().height));
+    update();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', update);
+      return () => window.removeEventListener('resize', update);
+    }
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    window.addEventListener('resize', update);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', update);
+    };
+  }, [
+    step,
+    settings.stickyToolbar,
+    images.length,
+    missingPinyinImages.length,
+    showOriginalInResults,
+    showAllResults,
+  ]);
+
+  // Cảnh báo nhẹ nếu đóng/tải lại trang khi đang BẬT Lưu lịch sử và còn đợt nháp chưa bấm "Đợt mới"
+  useEffect(() => {
+    if (!saveHistoryEnabled || !draftBatch) return;
+    const onBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [saveHistoryEnabled, draftBatch]);
+
+  // Nút gạt Lưu lịch sử đồng bộ ở Header, Bước 1, Bước 2 & Bước 3
   const renderSaveHistoryToggle = (compact = false) => (
     <button
       type="button"
       onClick={handleToggleSaveHistory}
-      className={`inline-flex items-center gap-1.5 rounded-xl border font-semibold transition cursor-pointer ${
-        compact ? 'px-2.5 py-1 text-[11px]' : 'px-3 py-1.5 text-xs'
+      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border font-bold transition cursor-pointer shrink-0 ${
+        compact ? 'text-[11px]' : 'text-xs'
       } ${
         saveHistoryEnabled
-          ? 'bg-emerald-600 text-white border-emerald-400 hover:bg-emerald-500'
+          ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-400 shadow-sm'
           : isDark
-          ? 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
-          : 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200'
+          ? 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
+          : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
       }`}
-      title="Mỗi lần tải lại trang mặc định TẮT. Nút này quyết định LƯU hay KHÔNG LƯU đợt đang làm (và các đợt tiếp theo) đúng tại lúc bạn bấm 'Đợt mới'."
+      title={
+        saveHistoryEnabled
+          ? 'Đang BẬT lưu lịch sử — đợt hiện tại sẽ được lưu khi bạn bấm "Đợt mới". Nhấn để tắt.'
+          : 'Đang TẮT lưu lịch sử — đợt hiện tại sẽ KHÔNG lưu khi bấm "Đợt mới". Nhấn để bật.'
+      }
     >
       <span
-        className={`w-2 h-2 rounded-full ${
-          saveHistoryEnabled ? 'bg-white' : 'bg-slate-400'
+        className={`w-2 h-2 rounded-full shrink-0 ${
+          saveHistoryEnabled ? 'bg-emerald-200 animate-pulse' : 'bg-slate-400'
         }`}
       />
-      {saveHistoryEnabled ? 'Lưu lịch sử: BẬT' : 'Lưu lịch sử: TẮT'}
+      <span>Lưu lịch sử: {saveHistoryEnabled ? 'BẬT' : 'TẮT'}</span>
     </button>
   );
 
@@ -5733,6 +5839,7 @@ function DichPhonTheApp() {
         @media print {
           .no-print { display: none !important; }
           .print-only-block { display: block !important; }
+          .sticky-toolbar-freeze { position: static !important; box-shadow: none !important; }
           body { background: #fff !important; color: #000 !important; }
         }
         .no-scrollbar::-webkit-scrollbar { display: none; }
@@ -5741,10 +5848,13 @@ function DichPhonTheApp() {
 
       {/* HEADER */}
       <header
-        className={`sticky top-0 z-30 border-b backdrop-blur-md no-print ${
+        ref={headerRef}
+        className={`sticky top-0 z-30 border-b transition-shadow no-print ${
+          isScrolled ? 'shadow-lg' : ''
+        } ${
           isDark
-            ? 'bg-slate-950/90 border-slate-800'
-            : 'bg-white/90 border-slate-200 shadow-sm'
+            ? 'bg-slate-950 border-slate-800'
+            : 'bg-white border-slate-200 shadow-sm'
         }`}
       >
         <div className="max-w-7xl mx-auto px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
@@ -6280,19 +6390,34 @@ function DichPhonTheApp() {
                         <textarea
                           value={im.rawText || ''}
                           onChange={(e) =>
-                            updateImageInBatch(activeBatch.id, im.id, { rawText: e.target.value })
+                            updateImageInBatch(activeBatch.id, im.id, {
+                              rawText: e.target.value,
+                            })
                           }
-                          placeholder="Chưa trích xuất văn bản. Bạn có thể bấm 'Quét lại OCR' hoặc quay về Bước 1 bấm 'Dịch ngay tất cả'."
-                          className={`flex-1 min-h-[340px] w-full rounded-xl border p-3 outline-none leading-relaxed font-sans ${
+                          placeholder="Nhấn 'Quét lại OCR' hoặc dán văn bản Tiếng Trung Phồn thể vào đây để rà soát trước khi dịch..."
+                          className={`flex-1 min-h-[320px] lg:min-h-[420px] w-full rounded-xl border p-3.5 leading-relaxed outline-none resize-y ${
                             isDark
-                              ? 'bg-slate-950 border-slate-700 focus:border-indigo-500'
-                              : 'bg-slate-50 border-slate-300 focus:border-indigo-500'
+                              ? 'bg-slate-950 border-slate-700 focus:border-indigo-500 text-slate-100'
+                              : 'bg-slate-50 border-slate-300 focus:border-indigo-500 text-slate-900'
                           }`}
                           style={{
-                            fontSize: `${Math.max(15, settings.fontSize - 2)}px`,
+                            fontSize: `${Math.max(15, Math.min(24, settings.fontSize))}px`,
                             fontFamily: '"Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif',
                           }}
                         />
+
+                        {im.status === 'processing' && (
+                          <div className="text-xs text-sky-400 font-semibold inline-flex items-center gap-1.5">
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            {im.statusNote || 'Đang trích xuất OCR...'}
+                          </div>
+                        )}
+                        {im.status === 'error' && im.errorMsg && (
+                          <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300 flex items-center gap-2">
+                            <AlertTriangle className="w-4 h-4 shrink-0" />
+                            <span>{im.errorMsg}</span>
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
@@ -6315,175 +6440,214 @@ function DichPhonTheApp() {
               </div>
             ) : (
               <>
-                {/* Thanh điều hướng ảnh 1 HÀNG NGANG + các nút công cụ */}
+                {/* Thanh điều hướng ảnh 1 HÀNG NGANG + các nút công cụ (đóng băng khi cuộn) */}
                 <div
-                  className={`rounded-2xl border p-2.5 flex flex-wrap items-center gap-2 no-print ${
-                    isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+                  ref={step3StickyRef}
+                  className={`no-print sticky-toolbar-freeze transition-shadow ${
+                    settings.stickyToolbar
+                      ? `sticky z-[25] -mx-3 px-3 sm:-mx-5 sm:px-5 pt-2 pb-2 -mt-2 ${
+                          isDark ? 'bg-slate-950' : 'bg-slate-100'
+                        } ${
+                          isScrolled
+                            ? isDark
+                              ? 'border-b border-slate-800/80 shadow-md'
+                              : 'border-b border-slate-200 shadow-md'
+                            : ''
+                        }`
+                      : ''
                   }`}
+                  style={settings.stickyToolbar ? { top: `${headerHeight}px` } : undefined}
                 >
-                  <div className="flex-1 min-w-[200px] flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => scrollTabs(step3TabsRef, -220)}
-                      className={`p-1.5 rounded-lg cursor-pointer shrink-0 ${
-                        isDark ? 'bg-slate-800 hover:bg-slate-700' : 'bg-slate-100 hover:bg-slate-200'
-                      }`}
-                    >
-                      <ChevronLeft className="w-4 h-4" />
-                    </button>
-                    <div
-                      ref={step3TabsRef}
-                      className="flex-1 flex items-center gap-1.5 overflow-x-auto no-scrollbar whitespace-nowrap"
-                    >
-                      {images.map((im, idx) => {
-                        const missingPy =
-                          im.status === 'done' &&
-                          buildContextualPinyinData(im.rawText, im.translation).coverage.missing
-                            .length > 0;
-                        return (
-                          <button
-                            key={im.id}
-                            type="button"
-                            onClick={() => {
-                              setSelectedImageIdx(idx);
-                              setShowAllResults(false);
-                            }}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 cursor-pointer transition inline-flex items-center gap-1.5 ${
-                              !showAllResults && safeIdx === idx
-                                ? 'bg-indigo-600 text-white shadow'
-                                : isDark
-                                ? 'bg-slate-800 hover:bg-slate-700'
-                                : 'bg-slate-100 hover:bg-slate-200'
-                            }`}
-                          >
-                            <span
-                              className={`w-2 h-2 rounded-full ${
-                                im.status === 'processing'
-                                  ? 'bg-sky-400 animate-pulse'
-                                  : im.status === 'error'
-                                  ? 'bg-rose-500'
-                                  : missingPy
-                                  ? 'bg-amber-400'
-                                  : im.status === 'done'
-                                  ? 'bg-emerald-400'
-                                  : 'bg-slate-400'
-                              }`}
-                            />
-                            Ảnh {idx + 1}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => scrollTabs(step3TabsRef, 220)}
-                      className={`p-1.5 rounded-lg cursor-pointer shrink-0 ${
-                        isDark ? 'bg-slate-800 hover:bg-slate-700' : 'bg-slate-100 hover:bg-slate-200'
-                      }`}
-                    >
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setShowAllResults((s) => !s)}
-                      className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
-                        showAllResults
-                          ? 'bg-indigo-600 text-white border-indigo-400'
-                          : isDark
-                          ? 'bg-slate-800 border-slate-700 hover:bg-slate-700'
-                          : 'bg-slate-100 border-slate-300 hover:bg-slate-200'
-                      }`}
-                    >
-                      Tất cả ({images.length})
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setShowOriginalInResults((s) => !s)}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
-                        showOriginalInResults
-                          ? 'bg-indigo-600 text-white border-indigo-400'
-                          : isDark
-                          ? 'bg-slate-800 border-slate-700 hover:bg-slate-700'
-                          : 'bg-slate-100 border-slate-300 hover:bg-slate-200'
-                      }`}
-                    >
-                      <ImageIcon className="w-3.5 h-3.5" />
-                      {showOriginalInResults ? 'Ẩn ảnh gốc' : 'Xem ảnh gốc'}
-                    </button>
-
-                    {missingPinyinImages.length > 0 && (
+                  <div
+                    className={`rounded-2xl border p-2.5 flex flex-wrap items-center gap-2 ${
+                      isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+                    }`}
+                  >
+                    <div className="flex-1 min-w-[200px] flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={async () => {
-                          for (const mi of missingPinyinImages) {
-                            await handleFixPinyin(mi.id, activeBatch.id);
-                          }
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white cursor-pointer"
+                        onClick={() => scrollTabs(step3TabsRef, -220)}
+                        className={`p-1.5 rounded-lg cursor-pointer shrink-0 ${
+                          isDark ? 'bg-slate-800 hover:bg-slate-700' : 'bg-slate-100 hover:bg-slate-200'
+                        }`}
                       >
-                        <Sparkles className="w-3.5 h-3.5" />
-                        Bổ sung Pinyin ({missingPinyinImages.length} ảnh)
+                        <ChevronLeft className="w-4 h-4" />
                       </button>
-                    )}
+                      <div
+                        ref={step3TabsRef}
+                        className="flex-1 flex items-center gap-1.5 overflow-x-auto no-scrollbar whitespace-nowrap"
+                      >
+                        {images.map((im, idx) => {
+                          const missingPy =
+                            im.status === 'done' &&
+                            buildContextualPinyinData(im.rawText, im.translation).coverage.missing
+                              .length > 0;
+                          return (
+                            <button
+                              key={im.id}
+                              type="button"
+                              onClick={() => handleSelectStep3Image(idx, true)}
+                              className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 cursor-pointer transition inline-flex items-center gap-1.5 ${
+                                !showAllResults && safeIdx === idx
+                                  ? 'bg-indigo-600 text-white shadow'
+                                  : isDark
+                                  ? 'bg-slate-800 hover:bg-slate-700'
+                                  : 'bg-slate-100 hover:bg-slate-200'
+                              }`}
+                            >
+                              <span
+                                className={`w-2 h-2 rounded-full ${
+                                  im.status === 'processing'
+                                    ? 'bg-sky-400 animate-pulse'
+                                    : im.status === 'error'
+                                    ? 'bg-rose-500'
+                                    : missingPy
+                                    ? 'bg-amber-400'
+                                    : im.status === 'done'
+                                    ? 'bg-emerald-400'
+                                    : 'bg-slate-400'
+                                }`}
+                              />
+                              Ảnh {idx + 1}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => scrollTabs(step3TabsRef, 220)}
+                        className={`p-1.5 rounded-lg cursor-pointer shrink-0 ${
+                          isDark ? 'bg-slate-800 hover:bg-slate-700' : 'bg-slate-100 hover:bg-slate-200'
+                        }`}
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
 
-                    {renderSaveHistoryToggle(true)}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSettings((s) => ({ ...s, stickyToolbar: !s.stickyToolbar }))
+                        }
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
+                          settings.stickyToolbar
+                            ? isDark
+                              ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 hover:bg-amber-500/30'
+                              : 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
+                            : isDark
+                            ? 'bg-slate-800 border-slate-700 hover:bg-slate-700 opacity-80'
+                            : 'bg-slate-100 border-slate-300 hover:bg-slate-200 opacity-80'
+                        }`}
+                        title={
+                          settings.stickyToolbar
+                            ? 'Đang đóng băng thanh điều hướng & công cụ Pinyin/Nghĩa khi cuộn. Nhấn để bỏ ghim.'
+                            : 'Nhấn để đóng băng thanh điều hướng & công cụ Pinyin/Nghĩa khi cuộn.'
+                        }
+                      >
+                        <Pin className="w-3.5 h-3.5" />
+                        {settings.stickyToolbar ? 'Đang ghim' : 'Ghim thanh'}
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        triggerDownloadFile(
-                          buildBatchMarkdown(activeBatch),
-                          `${activeBatch.title || 'dich-phon-the'}.md`,
-                          'text/markdown;charset=utf-8'
-                        )
-                      }
-                      className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
-                        isDark
-                          ? 'bg-slate-800 border-slate-700 hover:bg-slate-700'
-                          : 'bg-slate-100 border-slate-300 hover:bg-slate-200'
-                      }`}
-                    >
-                      .MD
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        triggerDownloadFile(
-                          buildBatchPlainText(activeBatch),
-                          `${activeBatch.title || 'dich-phon-the'}.txt`,
-                          'text/plain;charset=utf-8'
-                        )
-                      }
-                      className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
-                        isDark
-                          ? 'bg-slate-800 border-slate-700 hover:bg-slate-700'
-                          : 'bg-slate-100 border-slate-300 hover:bg-slate-200'
-                      }`}
-                    >
-                      .TXT
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const prevShowAll = showAllResults;
-                        setShowAllResults(true);
-                        setTimeout(() => {
-                          window.print();
-                          if (!prevShowAll) setShowAllResults(false);
-                        }, 150);
-                      }}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
-                        isDark
-                          ? 'bg-slate-800 border-slate-700 hover:bg-slate-700'
-                          : 'bg-slate-100 border-slate-300 hover:bg-slate-200'
-                      }`}
-                    >
-                      <Printer className="w-3.5 h-3.5" /> In / PDF
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowAllResults((s) => !s)}
+                        className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
+                          showAllResults
+                            ? 'bg-indigo-600 text-white border-indigo-400'
+                            : isDark
+                            ? 'bg-slate-800 border-slate-700 hover:bg-slate-700'
+                            : 'bg-slate-100 border-slate-300 hover:bg-slate-200'
+                        }`}
+                      >
+                        Tất cả ({images.length})
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setShowOriginalInResults((s) => !s)}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
+                          showOriginalInResults
+                            ? 'bg-indigo-600 text-white border-indigo-400'
+                            : isDark
+                            ? 'bg-slate-800 border-slate-700 hover:bg-slate-700'
+                            : 'bg-slate-100 border-slate-300 hover:bg-slate-200'
+                        }`}
+                      >
+                        <ImageIcon className="w-3.5 h-3.5" />
+                        {showOriginalInResults ? 'Ẩn ảnh gốc' : 'Xem ảnh gốc'}
+                      </button>
+
+                      {missingPinyinImages.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            for (const mi of missingPinyinImages) {
+                              await handleFixPinyin(mi.id, activeBatch.id);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white cursor-pointer"
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                          Bổ sung Pinyin ({missingPinyinImages.length} ảnh)
+                        </button>
+                      )}
+
+                      {renderSaveHistoryToggle(true)}
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          triggerDownloadFile(
+                            buildBatchMarkdown(activeBatch),
+                            `${activeBatch.title || 'dich-phon-the'}.md`,
+                            'text/markdown;charset=utf-8'
+                          )
+                        }
+                        className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
+                          isDark
+                            ? 'bg-slate-800 border-slate-700 hover:bg-slate-700'
+                            : 'bg-slate-100 border-slate-300 hover:bg-slate-200'
+                        }`}
+                      >
+                        .MD
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          triggerDownloadFile(
+                            buildBatchPlainText(activeBatch),
+                            `${activeBatch.title || 'dich-phon-the'}.txt`,
+                            'text/plain;charset=utf-8'
+                          )
+                        }
+                        className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
+                          isDark
+                            ? 'bg-slate-800 border-slate-700 hover:bg-slate-700'
+                            : 'bg-slate-100 border-slate-300 hover:bg-slate-200'
+                        }`}
+                      >
+                        .TXT
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const prevShowAll = showAllResults;
+                          setShowAllResults(true);
+                          setTimeout(() => {
+                            window.print();
+                            if (!prevShowAll) setShowAllResults(false);
+                          }, 150);
+                        }}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
+                          isDark
+                            ? 'bg-slate-800 border-slate-700 hover:bg-slate-700'
+                            : 'bg-slate-100 border-slate-300 hover:bg-slate-200'
+                        }`}
+                      >
+                        <Printer className="w-3.5 h-3.5" /> In / PDF
+                      </button>
+                    </div>
                   </div>
                 </div>
 
@@ -6575,11 +6739,14 @@ function DichPhonTheApp() {
                       >
                         {showOriginalInResults && (
                           <div
-                            className={`xl:col-span-5 rounded-2xl border p-3 space-y-2 h-fit xl:sticky xl:top-28 no-print ${
+                            className={`xl:col-span-5 rounded-2xl border p-3 space-y-2 h-fit xl:sticky xl:z-10 no-print ${
                               isDark
                                 ? 'bg-slate-900 border-slate-800'
                                 : 'bg-white border-slate-200'
                             }`}
+                            style={{
+                              top: `${headerHeight + (settings.stickyToolbar ? step3BarHeight : 0) + 12}px`,
+                            }}
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span
@@ -6649,6 +6816,7 @@ function DichPhonTheApp() {
                           {im.status === 'done' && im.translation ? (
                             <SectionOneDisplay
                               imageId={im.id}
+                              imageLabel={`Ảnh ${i + 1}`}
                               rawText={im.rawText}
                               translation={im.translation}
                               showPinyin={settings.showPinyin}
@@ -6657,6 +6825,12 @@ function DichPhonTheApp() {
                               layoutMode={settings.layoutMode}
                               fontSize={settings.fontSize}
                               isDark={isDark}
+                              stickyToolbar={settings.stickyToolbar}
+                              stickyTopOffset={
+                                headerHeight + (settings.stickyToolbar ? step3BarHeight : 0)
+                              }
+                              isScrolled={isScrolled}
+                              isMultiView={showAllResults}
                               activeLinkedGroupKey={
                                 vocabPopup?.imageId === im.id
                                   ? vocabPopup.linkedGroupKey
@@ -6728,7 +6902,7 @@ function DichPhonTheApp() {
                           <button
                             type="button"
                             disabled={i === 0}
-                            onClick={() => setSelectedImageIdx((idx) => Math.max(0, idx - 1))}
+                            onClick={() => handleSelectStep3Image(Math.max(0, i - 1), true)}
                             className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer disabled:opacity-40 ${
                               isDark
                                 ? 'bg-slate-900 border-slate-700 hover:bg-slate-800'
@@ -6741,7 +6915,7 @@ function DichPhonTheApp() {
                             type="button"
                             disabled={i >= images.length - 1}
                             onClick={() =>
-                              setSelectedImageIdx((idx) => Math.min(images.length - 1, idx + 1))
+                              handleSelectStep3Image(Math.min(images.length - 1, i + 1), true)
                             }
                             className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer disabled:opacity-40 ${
                               isDark
@@ -6928,6 +7102,21 @@ function DichPhonTheApp() {
         onCancel={() => setConfirmState({ open: false })}
         onConfirm={() => confirmState.onConfirm?.()}
       />
+      {showScrollTop && (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          className={`fixed bottom-5 left-5 z-[35] inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-full border shadow-2xl text-xs font-bold cursor-pointer transition hover:scale-105 no-print ${
+            isDark
+              ? 'bg-slate-900 border-indigo-500/60 text-indigo-300 hover:bg-slate-800'
+              : 'bg-white border-indigo-400 text-indigo-700 hover:bg-indigo-50'
+          }`}
+          title="Cuộn nhanh lên đầu trang"
+        >
+          <ArrowUp className="w-4 h-4" />
+          <span className="hidden sm:inline">Lên đầu trang</span>
+        </button>
+      )}
       <ToastBanner toast={toast} onClose={() => setToast(null)} />
     </div>
   );
