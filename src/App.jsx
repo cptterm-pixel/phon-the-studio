@@ -5262,7 +5262,11 @@ function VocabPopupWindow({
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5">
+      <div
+        className={`flex-1 overflow-y-auto p-3.5 space-y-2.5 vocab-popup-scroll ${
+          isDark ? 'vocab-popup-scroll-dark' : 'vocab-popup-scroll-light'
+        }`}
+      >
         <div className="flex items-baseline justify-between gap-2 flex-wrap">
           <span className="text-2xl font-extrabold font-serif tracking-wide">
             {displayTerm}
@@ -7632,6 +7636,69 @@ function MainApp() {
           body { background: #fff !important; color: #000 !important; }
         }
         ruby { ruby-position: over; }
+        .vocab-popup-scroll::-webkit-scrollbar {
+          width: 6px;
+          height: 6px;
+        }
+        .vocab-popup-scroll::-webkit-scrollbar-button,
+        .vocab-popup-scroll::-webkit-scrollbar-button:single-button,
+        .vocab-popup-scroll::-webkit-scrollbar-button:vertical:start:decrement,
+        .vocab-popup-scroll::-webkit-scrollbar-button:vertical:end:increment,
+        .vocab-popup-scroll::-webkit-scrollbar-button:horizontal:start:decrement,
+        .vocab-popup-scroll::-webkit-scrollbar-button:horizontal:end:increment {
+          display: none;
+          width: 0;
+          height: 0;
+        }
+        .vocab-popup-scroll::-webkit-scrollbar-corner {
+          background: transparent;
+        }
+        .vocab-popup-scroll::-webkit-scrollbar-track {
+          background: transparent;
+          margin: 4px 0 14px 0;
+        }
+        .vocab-popup-scroll-dark {
+          color-scheme: dark;
+        }
+        .vocab-popup-scroll-dark::-webkit-scrollbar-track {
+          background: transparent;
+        }
+        .vocab-popup-scroll-dark::-webkit-scrollbar-thumb {
+          background-color: #334155;
+          border-radius: 9999px;
+        }
+        .vocab-popup-scroll-dark::-webkit-scrollbar-thumb:hover {
+          background-color: #475569;
+        }
+        .vocab-popup-scroll-dark::-webkit-scrollbar-thumb:active {
+          background-color: #64748b;
+        }
+        .vocab-popup-scroll-light {
+          color-scheme: light;
+        }
+        .vocab-popup-scroll-light::-webkit-scrollbar-track {
+          background: transparent;
+        }
+        .vocab-popup-scroll-light::-webkit-scrollbar-thumb {
+          background-color: #cbd5e1;
+          border-radius: 9999px;
+        }
+        .vocab-popup-scroll-light::-webkit-scrollbar-thumb:hover {
+          background-color: #94a3b8;
+        }
+        .vocab-popup-scroll-light::-webkit-scrollbar-thumb:active {
+          background-color: #64748b;
+        }
+        @supports not selector(::-webkit-scrollbar) {
+          .vocab-popup-scroll-dark {
+            scrollbar-width: thin;
+            scrollbar-color: #334155 transparent;
+          }
+          .vocab-popup-scroll-light {
+            scrollbar-width: thin;
+            scrollbar-color: #cbd5e1 transparent;
+          }
+        }
       `}</style>
 
       {/* [Bản vá QA #2] HEADER CỐ ĐỊNH — dùng bg-slate-950/95 & bg-white/95 chuẩn Tailwind v3 */}
