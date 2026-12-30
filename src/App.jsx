@@ -23,8 +23,6 @@ import {
   X,
   Check,
   Copy,
-  Download,
-  Printer,
   Eye,
   EyeOff,
   ZoomIn,
@@ -43,26 +41,22 @@ import {
   Image as ImageIcon,
   FileText,
   Languages,
-  LayoutGrid,
-  List,
   AlignLeft,
-  Table,
   Loader2,
   CheckCircle2,
   Key,
   Search,
   Save,
   Database,
-  SlidersHorizontal,
   Maximize2,
   Wand2,
   ArrowRight,
   ArrowLeft,
   ArrowUp,
-  Info,
-  ShieldAlert,
   FileJson,
   Link2,
+  Printer,
+  Quote,
 } from 'lucide-react';
 
 // ============================================================================
@@ -72,7 +66,12 @@ import {
 const APP_NAME = 'Dịch Phồn Thể';
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const MAX_IMAGES_PER_BATCH = 15;
-const REQUEST_TIMEOUT_MS = 90000;
+const REQUEST_TIMEOUT_MS = 120000;
+
+// Mức token đầu ra đủ lớn để chống cắt cụt JSON ở ảnh dài (Gemini 2.5/3.5 hỗ trợ 64K)
+const GEMINI_MAX_OUTPUT_TOKENS = 65536;
+const OPENAI_MAX_OUTPUT_TOKENS = 16384;
+const TOKEN_DOWNGRADE_LADDER = [65536, 32768, 24576, 16384, 8192];
 
 const STORAGE_KEYS = {
   settings: 'dich_phon_the_settings_v1',
@@ -86,7 +85,7 @@ const DB_VERSION = 1;
 const STORE_BATCHES = 'batches';
 const STORE_FOLDERS = 'folders';
 
-// Danh sách model Gemini khuyên dùng (mặc định gemini-3.5-flash-lite)
+// Danh sách model Gemini khuyên dùng
 const GEMINI_MODEL_OPTIONS = [
   { id: 'gemini-3.5-flash-lite', label: 'gemini-3.5-flash-lite (Mặc định • Nhanh & chuẩn)' },
   { id: 'gemini-2.5-flash-lite', label: 'gemini-2.5-flash-lite (Dự phòng siêu nhẹ)' },
@@ -114,27 +113,27 @@ const DEPRECATED_MODELS = new Set([
   'gemini-3.1-flash-lite-preview',
 ]);
 
-// Cấu hình mặc định của ứng dụng (mặc định 3 ảnh/lượt)
+// Cấu hình mặc định của ứng dụng
 const DEFAULT_SETTINGS = {
   provider: 'gemini', // 'gemini' | 'openai'
   apiKey: '',
   model: DEFAULT_GEMINI_MODEL,
   customBaseUrl: 'https://api.openai.com/v1',
-  concurrency: 3, // Mặc định 3 ảnh/lượt cân bằng tốc độ & hiệu năng
+  concurrency: 3,
   showPinyin: true,
-  pinyinDisplay: 'line', // 'line' (dòng riêng dễ copy) | 'ruby' (trên từng chữ)
+  pinyinDisplay: 'line', // 'line' | 'ruby'
   showTranslation: true,
   layoutMode: 'auto', // 'auto' | '1col' | '2col' | '3col' | 'raw'
-  stickyToolbar: true, // Đóng băng thanh điều hướng ảnh & công cụ Pinyin/Nghĩa khi cuộn
-  theme: 'dark', // 'dark' | 'light'
-  fontSize: 26, // 14 - 32
+  stickyToolbar: true,
+  theme: 'dark',
+  fontSize: 26,
 };
 
 // Mẫu phát hiện từ loại không có nghĩa (dấu câu / ký hiệu / số đánh thứ tự)
 const SKIP_VOCAB_POS_RE =
   /^(dấu câu|ký hiệu|punctuation|symbol|標點|标点|符號|符号|序號|序号|số thứ tự|nhãn câu|label)$/i;
 
-// Tách các mảnh từ liên kết (từ ly hợp / cặp liên từ) — đã escape "/"
+// Tách các mảnh từ liên kết (từ ly hợp / cặp liên từ)
 const LINKED_SPLIT_RE = /\s*(?:……|\.{2,}|…+|～|~|—{1,}|–|-|\s+\/\s+)\s*/;
 
 // Chuẩn hóa từ loại tiếng Trung sang 100% Tiếng Việt
@@ -210,7 +209,7 @@ const POS_ZH_TO_VI_MAP = {
   動補結構: 'Kết cấu động bổ',
 };
 
-// Bản đồ kiểm tra chữ Giản thể (không trùng khóa, bỏ qua chữ dùng hợp lệ ở Đài Loan)
+// Bản đồ kiểm tra chữ Giản thể -> Phồn thể
 const SIMPLIFIED_CHECK_MAP = {
   爱: '愛', 罢: '罷', 摆: '擺', 办: '辦', 帮: '幫', 报: '報', 备: '備', 变: '變',
   标: '標', 宾: '賓', 补: '補', 参: '參', 仓: '倉', 层: '層', 产: '產', 长: '長',
@@ -251,16 +250,16 @@ const SIMPLIFIED_CHECK_MAP = {
   应: '應', 赢: '贏', 营: '營', 拥: '擁', 优: '優', 忧: '憂', 邮: '郵', 犹: '猶',
   鱼: '魚', 娱: '娛', 与: '與', 语: '語', 预: '預', 园: '園', 圆: '圓', 远: '遠',
   愿: '願', 约: '約', 运: '運', 杂: '雜', 赞: '讚', 暂: '暫', 责: '責', 则: '則',
-  增: '增', 赠: '贈', 张: '張', 账: '帳', 赵: '趙', 这: '這', 针: '針', 证: '證',
-  郑: '鄭', 执: '執', 纸: '紙', 质: '質', 钟: '鐘', 种: '種', 众: '眾', 昼: '晝',
-  专: '專', 转: '轉', 装: '裝', 庄: '莊', 状: '狀', 准: '準', 资: '資', 踪: '蹤',
-  总: '總', 纵: '縱', 组: '組', 钻: '鑽',
+  赠: '贈', 张: '張', 账: '帳', 赵: '趙', 这: '這', 针: '針', 证: '證', 郑: '鄭',
+  执: '執', 纸: '紙', 质: '質', 钟: '鐘', 种: '種', 众: '眾', 昼: '晝', 专: '專',
+  转: '轉', 装: '裝', 庄: '莊', 状: '狀', 准: '準', 资: '資', 踪: '蹤', 总: '總',
+  纵: '縱', 组: '組', 钻: '鑽',
 };
 
-// Gỡ chữ tự ánh xạ chính nó nếu có
-delete SIMPLIFIED_CHECK_MAP['增'];
+// Ánh xạ chữ Giản thể -> Phồn thể dùng cho so khớp chuẩn hóa không phân biệt biến thể
+const REVERSE_SIMPLIFIED_MAP = SIMPLIFIED_CHECK_MAP;
 
-// Từ điển từ ly hợp (離合詞) phổ biến giúp tự động liên kết ngay cả khi AI trả rời
+// Từ điển từ ly hợp (離合詞) phổ biến
 const BUILT_IN_SEPARABLE_VERBS = [
   { p1: '放', p2: '假', pinyin: 'fàng ... jià', hv: 'Phóng ... giả', vi: 'nghỉ (lễ, tết, phép)' },
   { p1: '請', p2: '假', pinyin: 'qǐng ... jià', hv: 'Thỉnh ... giả', vi: 'xin nghỉ phép' },
@@ -380,6 +379,14 @@ const BUILT_IN_SEPARABLE_VERBS = [
   { p1: '打', p2: '烊', pinyin: 'dǎ ... yáng', hv: 'Đả ... dương', vi: 'đóng cửa tiệm' },
 ];
 
+// [Bản vá QA #3] Bổ sung các động từ ly hợp phổ biến bị thiếu
+const EXTRA_SEPARABLE_VERBS = [
+  { p1: '打', p2: '電話', pinyin: 'dǎ ... diàn huà', hv: 'Đả ... điện thoại', vi: 'gọi điện thoại' },
+  { p1: '開', p2: '玩笑', pinyin: 'kāi ... wán xiào', hv: 'Khai ... ngoạn tiếu', vi: 'đùa, nói đùa' },
+  { p1: '發', p2: '脾氣', pinyin: 'fā ... pí qì', hv: 'Phát ... tỳ khí', vi: 'nổi nóng, nổi cáu' },
+];
+const ALL_SEPARABLE_VERBS = [...BUILT_IN_SEPARABLE_VERBS, ...EXTRA_SEPARABLE_VERBS];
+
 // Các cặp liên từ / cấu trúc liên kết (關聯詞) phổ biến
 const BUILT_IN_CORRELATIVE_PAIRS = [
   { p1: '因為', p2: '所以', pinyin: 'yīn wèi ... suǒ yǐ', hv: 'Nhân vi ... sở dĩ', vi: 'bởi vì ... cho nên' },
@@ -431,7 +438,7 @@ const COMPOUND_GUARD_WORDS = new Set([
   '按照', '護照', '執照', '價錢', '零錢', '金錢', '錢包', '名單', '名字', '有名',
   '著名', '簽名', '點名', '隊伍', '足球隊', '籃球隊', '路邊', '馬路', '道路', '鐵路',
   '線路', '思路', '雨衣', '雨傘', '大雨', '小雨', '雷雨', '雪山', '風俗', '風景',
-  '感冒', '運動', '比賽', '機會', '社會', '會議', '開會', '聚會', '機會', '晚會',
+  '感冒', '運動', '比賽', '機會', '社會', '會議', '開會', '聚會', '晚會', '見面',
   '公司', '家人', '國家', '專家', '大家', '作家', '畫家', '買賣', '菜市場', '蔬菜',
   '有機菜', '白酒', '啤酒', '紅酒', '酒精', '酒店', '字母', '文字', '漢字', '數字',
 ]);
@@ -468,7 +475,7 @@ const PINYIN_SYLLABLE_SET = new Set([
   'yan','yang','yao','ye','yi','yin','ying','yo','yong','you','yu','yuan','yue','yun',
   'za','zai','zan','zang','zao','ze','zei','zen','zeng','zha','zhai','zhan','zhang',
   'zhao','zhe','zhei','zhen','zheng','zhi','zhong','zhou','zhu','zhua','zhuai','zhuan',
-  'zhua','zhuang','zhui','zhun','zhuo','zi','zong','zou','zu','zuan','zui','zun','zuo',
+  'zhuang','zhui','zhun','zhuo','zi','zong','zou','zu','zuan','zui','zun','zuo',
 ]);
 
 // Ánh xạ nguyên âm có dấu thanh điệu
@@ -481,15 +488,29 @@ const TONE_VOWEL_MAP = {
   v: ['ü', 'ǖ', 'ǘ', 'ǚ', 'ǜ'],
 };
 
-// Ký hiệu vòng tròn đáp án
-const CIRCLED_ALPHA_LIST = 'ⒶⒷⒸⒹⒺⒻ';
 const CIRCLED_ALPHA_MAP = {
   'ⓐ': 'Ⓐ', 'ⓑ': 'Ⓑ', 'ⓒ': 'Ⓒ', 'ⓓ': 'Ⓓ', 'ⓔ': 'Ⓔ', 'ⓕ': 'Ⓕ',
 };
 
+// [Bản vá QA #2] Tách regex KHÔNG có cờ /g cho .test() và hỗ trợ chữ Phồn thể hiếm CJK Ext B–H (/u)
+const PUNCT_CHAR_CLASS =
+  '[\\s\\u00a0\\u200b-\\u200f\\ufeff\\u3000.,!?，。！？；：:;、"\'‘’“”「」『』《》〈〉()（）\\[\\]【】{}—–\\-_~～…·•\\/／\\\\|｜*+=#@$%^&<>]';
+const STRIP_PUNCT_RE = new RegExp(PUNCT_CHAR_CLASS, 'g');
+const IS_PUNCT_CHAR_RE = new RegExp(`^${PUNCT_CHAR_CLASS}$`);
+
+const HAN_CHAR_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u{20000}-\u{323af}]/u;
+const HAN_SINGLE_RE = /^[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u{20000}-\u{323af}]$/u;
+const HAN_GLOBAL_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u{20000}-\u{323af}]+/gu;
+const NON_HAN_GLOBAL_RE = /[^\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u{20000}-\u{323af}]/gu;
+
 // ============================================================================
-// 2. HÀM TIỆN ÍCH CỐT LÕI, LỌC TỪ VỰNG & CHUẨN HÓA TIẾNG VIỆT
+// 2. HÀM TIỆN ÍCH CỐT LÕI, CHUẨN HÓA KHÓA & LỌC TỪ VỰNG
 // ============================================================================
+
+// [Bản vá QA #6] Kiểm tra plain object an toàn, tránh crash null / array / primitive
+function isPlainObject(val) {
+  return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
+}
 
 function uid(prefix = 'id') {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
@@ -499,33 +520,106 @@ function clamp(val, min, max) {
   return Math.max(min, Math.min(max, val));
 }
 
+// [Bản vá QA #2] Dùng cờ /u để nhận diện đúng cả chữ Phồn thể hiếm ngoài BMP (CJK Ext B–H)
 function hasHanChar(str) {
-  return /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/.test(String(str || ''));
+  return HAN_CHAR_RE.test(String(str || ''));
 }
 
 function isHanChar(ch) {
-  return /^[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]$/.test(String(ch || ''));
+  return HAN_SINGLE_RE.test(String(ch || ''));
+}
+
+function countHanChars(str) {
+  let c = 0;
+  for (const ch of Array.from(String(str || ''))) {
+    if (isHanChar(ch)) c += 1;
+  }
+  return c;
+}
+
+// Chuyển chữ Giản thể (nếu model lỡ trả sót) về Phồn thể để so khớp chuẩn hóa
+function toCanonicalTraditional(str) {
+  let out = '';
+  for (const ch of Array.from(String(str || ''))) {
+    out += REVERSE_SIMPLIFIED_MAP[ch] || ch;
+  }
+  return out;
 }
 
 function compactKey(str) {
   return String(str || '')
-    .replace(/[\s\u3000.,!?，。！？；：:;、"'「」『』()（）\[\]【】]/g, '')
+    .normalize('NFC')
+    .replace(STRIP_PUNCT_RE, '')
     .toLowerCase();
 }
 
+// Khóa chuẩn hóa chuyên dùng khi đối chiếu từ vựng (không phân biệt dấu câu, khoảng trắng hay giản/phồn)
+function normalizeVocabKey(str) {
+  return toCanonicalTraditional(
+    String(str || '')
+      .normalize('NFC')
+      .replace(STRIP_PUNCT_RE, '')
+  ).toLowerCase();
+}
+
+// Chỉ giữ lại các ký tự Hán (bao gồm CJK Ext B–H) để so khớp câu đối chiếu
+function hanOnlyKey(str) {
+  return toCanonicalTraditional(String(str || '').normalize('NFC')).replace(
+    NON_HAN_GLOBAL_RE,
+    ''
+  );
+}
+
+// Bỏ nhãn câu hỏi / đáp án / tên người nói ở đầu dòng (vd: "5. ", "Ⓐ ", "A. ", "A: ", "(A) ", "[A] ", "女：", "Question:")
 function stripLeadingLabel(str) {
-  return String(str || '')
-    .replace(
-      /^\s*(?:(?:\d{1,3}|[一二三四五六七八九十]{1,3})\s*[.、)\]]|\(\s*\d{1,3}\s*\)|[Ⓐ-Ⓕⓐ-ⓖ①-⑳]|\(\s*[A-Fa-f]\s*\)|[A-Fa-f]\s*[.)、])\s*/,
-      ''
-    )
+  let out = String(str || '').trim();
+  const labelRe =
+    /^\s*(?:(?:\d{1,3}|[一二三四五六七八九十]{1,3})\s*[.、)\]:：]|[（(\[]\s*\d{1,3}\s*[）)\]]|[Ⓐ-ⓩ①-⑳⑴-⒇🅐-🅩](?:\s*[.、)\]:：–—-]\s*)?|[（(\[]\s*[A-Fa-f]\s*[）)\]]\s*(?:[:：–—-]\s*)?|[A-Fa-f]\s*(?:[.、)\]:：]|[-–—]\s+))\s*/u;
+  for (let i = 0; i < 3; i += 1) {
+    const next = out.replace(labelRe, '').trim();
+    if (!next || next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+// Bỏ nhãn phương án bị lặp ở đầu nghĩa Tiếng Việt (kể cả dạng trần "A từng cái", "B cá nhân", "Ⓐ A. ...")
+// Chỉ áp dụng riêng cho phương án trắc nghiệm để không ảnh hưởng câu văn thường.
+function stripOptionTranslationLabel(viText, optionLabel = '') {
+  let out = stripLeadingLabel(viText);
+  if (!out) return '';
+
+  const rawLabel = String(optionLabel || '').trim();
+  const isLetterOption = !rawLabel || /[Ⓐ-ⓩ🅐-🅩A-Fa-f]/u.test(rawLabel);
+
+  if (isLetterOption) {
+    const bareLetterRe = /^[A-FＡ-Ｆ]\s+(?=\S)/;
+    // Bảo vệ các từ tiếng Việt thực sự bắt đầu bằng "A " / "E " (vd: "A lô", "A di đà", "E ngại", "E rằng", "E dè", "E sợ")
+    const viWordGuardRe =
+      /^(?:A\s+(?:lô|lo|di\s*đà|men|ha|đam)|E\s+(?:ngại|rằng|thẹn|dè|sợ))(?=\s|$|[.,!?;:()\[\]"'“”‘’—–-])/i;
+
+    for (let i = 0; i < 2; i += 1) {
+      if (!bareLetterRe.test(out)) break;
+      if (viWordGuardRe.test(out)) break;
+      const next = out.replace(bareLetterRe, '').trim();
+      if (!next || next === out) break;
+      out = stripLeadingLabel(next);
+    }
+  }
+
+  return out;
+}
+
+function stripSpeakerPrefix(str) {
+  return stripLeadingLabel(str)
+    .replace(/^\s*(?:[男女甲乙丙丁]|Question|Q|Answer|A|問|答|題目|對話)\s*[：:]\s*/i, '')
     .trim();
 }
 
 function extractUniqueHanChars(text) {
   const seen = new Set();
   const out = [];
-  for (const ch of String(text || '')) {
+  for (const ch of Array.from(String(text || ''))) {
     if (isHanChar(ch) && !seen.has(ch)) {
       seen.add(ch);
       out.push(ch);
@@ -537,7 +631,7 @@ function extractUniqueHanChars(text) {
 function detectSimplifiedChars(text) {
   const found = [];
   const seen = new Set();
-  for (const ch of String(text || '')) {
+  for (const ch of Array.from(String(text || ''))) {
     if (SIMPLIFIED_CHECK_MAP[ch] && !seen.has(ch)) {
       seen.add(ch);
       found.push({ simplified: ch, traditional: SIMPLIFIED_CHECK_MAP[ch] });
@@ -552,7 +646,6 @@ function normalizePosToVi(pos) {
   const cleaned = raw.replace(/[()（）\[\]【】]/g, '').trim();
   if (POS_ZH_TO_VI_MAP[cleaned]) return POS_ZH_TO_VI_MAP[cleaned];
 
-  // Thử tách theo dấu "/" hoặc "," nếu AI trả nhiều từ loại
   const parts = cleaned
     .split(/\s*[\/、,，;；]\s*/)
     .map((p) => p.trim())
@@ -560,9 +653,12 @@ function normalizePosToVi(pos) {
     .map((p) => POS_ZH_TO_VI_MAP[p] || p);
   const joined = parts.join(' / ');
 
-  // Nếu vẫn sót ký tự Hán thì thay bằng cụm an toàn
   if (hasHanChar(joined)) {
-    const stripped = joined.replace(/[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+/g, '').replace(/[\/,\s]+$/g, '').replace(/^[\/,\s]+/g, '').trim();
+    const stripped = joined
+      .replace(HAN_GLOBAL_RE, '')
+      .replace(/[\/,\s]+$/g, '')
+      .replace(/^[\/,\s]+/g, '')
+      .trim();
     return stripped || 'Từ vựng';
   }
   return joined || 'Từ vựng';
@@ -581,14 +677,18 @@ function extractLinkedParts(term) {
   return parts.length >= 2 ? parts : [];
 }
 
+function isPlaceholderMeaning(meaning) {
+  const m = String(meaning || '').trim();
+  if (!m) return true;
+  return /^(chưa có nghĩa|—|-|n\/a|\?)$/i.test(m) || /Chưa có nghĩa chi tiết/i.test(m);
+}
+
 function isMeaningfulVocabEntry(entry) {
-  if (!entry) return false;
-  const term = String(entry.term || entry.t || '').trim();
-  if (!term) return false;
-  if (!hasHanChar(term)) return false;
-  const pos = String(entry.pos || entry.l || '').trim();
+  if (!isPlainObject(entry)) return false;
+  const term = String(entry.term || entry.word || entry.t || '').trim();
+  if (!term || !hasHanChar(term)) return false;
+  const pos = String(entry.pos || entry.type || entry.l || '').trim();
   if (pos && SKIP_VOCAB_POS_RE.test(pos)) return false;
-  // Loại các ký hiệu đơn lẻ đánh dấu như (A), A., 1.
   if (/^[\s\dA-Za-zⒶ-Ⓕⓐ-ⓖ①-⑳.,!?;:()（）\[\]【】「」『』、，。！？；：—–\-…"']+$/.test(term)) {
     return false;
   }
@@ -596,47 +696,91 @@ function isMeaningfulVocabEntry(entry) {
 }
 
 function isVocabNeedingViFix(entry) {
-  if (!entry) return false;
+  if (!isPlainObject(entry)) return false;
   const hv = String(entry.han_viet || '').trim();
-  const pos = String(entry.pos || '').trim();
-  if (hasHanChar(hv)) return true;
-  if (hasHanChar(pos)) return true;
+  const pos = String(entry.pos || entry.type || '').trim();
+  return hasHanChar(hv) || hasHanChar(pos);
+}
+
+function isVocabEntryIncomplete(entry) {
+  if (!isPlainObject(entry)) return true;
+  if (isPlaceholderMeaning(entry.meaning)) return true;
+  if (!String(entry.pinyin || '').trim()) return true;
+  const hv = String(entry.han_viet || '').trim();
+  if (!hv || hv === '—' || hasHanChar(hv)) return true;
   return false;
+}
+
+// Chuẩn hóa 1 entry từ vựng (tương thích cả Schema mới `word/type/example` lẫn dữ liệu cũ `t/l/m`)
+function normalizeSingleVocabEntry(item) {
+  if (!isPlainObject(item)) return null;
+  const rawTerm = String(item.word ?? item.term ?? item.t ?? '').trim();
+  const term = rawTerm
+    .replace(/^[\s"'“”‘’「」『』《》〈〉()（）\[\]【】.,!?，。！？；：:;、]+/, '')
+    .replace(/[\s"'“”‘’「」『』《》〈〉()（）\[\]【】.,!?，。！？；：:;、]+$/, '')
+    .trim();
+
+  const posRaw = String(item.type ?? item.pos ?? item.l ?? '').trim();
+  const pinyin = String(item.pinyin ?? item.p ?? '').trim();
+  const hanViet = String(item.han_viet ?? item.hanViet ?? item.h ?? '').trim();
+  const meaning = String(item.meaning ?? item.m ?? item.mean ?? '').trim();
+  const example = String(item.example ?? item.e ?? '').trim();
+  const linkedRaw = item.linked_parts ?? item.parts ?? item.lp ?? null;
+  const linkedGroup = String(item.linked_group ?? item.lg ?? '').trim();
+  const baseForm = String(item.baseForm ?? '').trim();
+  const sepNote = String(item.sepNote ?? '').trim();
+
+  const candidate = {
+    word: term,
+    term,
+    pinyin,
+    han_viet: hanViet,
+    type: normalizePosToVi(posRaw),
+    pos: normalizePosToVi(posRaw),
+    meaning,
+    example,
+    linked_parts: Array.isArray(linkedRaw)
+      ? linkedRaw.map((p) => String(p ?? '').trim()).filter((p) => hasHanChar(p))
+      : extractLinkedParts(term),
+    linked_group: linkedGroup,
+    isLinked: Boolean(item.isLinked || (Array.isArray(linkedRaw) && linkedRaw.length >= 2) || extractLinkedParts(term).length >= 2),
+    baseForm,
+    sepNote,
+  };
+
+  return isMeaningfulVocabEntry(candidate) ? candidate : null;
 }
 
 function normalizeVocabList(rawList) {
   if (!Array.isArray(rawList)) return [];
   const out = [];
-  const seen = new Set();
+  const indexByKey = new Map();
 
   for (const item of rawList) {
-    if (!item || typeof item !== 'object') continue;
-    const term = String(item.term ?? item.t ?? '').trim();
-    const posRaw = String(item.pos ?? item.l ?? '').trim();
-    const pinyin = String(item.pinyin ?? item.p ?? '').trim();
-    const hanViet = String(item.han_viet ?? item.h ?? '').trim();
-    const meaning = String(item.meaning ?? item.m ?? item.mean ?? '').trim();
-    const linkedRaw = item.linked_parts ?? item.parts ?? item.lp ?? null;
-    const linkedGroup = String(item.linked_group ?? item.lg ?? '').trim();
-
-    const candidate = {
-      term,
-      pinyin,
-      han_viet: hanViet,
-      pos: normalizePosToVi(posRaw),
-      meaning,
-      linked_parts: Array.isArray(linkedRaw)
-        ? linkedRaw.map((p) => String(p || '').trim()).filter((p) => hasHanChar(p))
-        : extractLinkedParts(term),
-      linked_group: linkedGroup,
-    };
-
-    if (!isMeaningfulVocabEntry(candidate)) continue;
-    // Giữ lại khóa duy nhất theo term + nghĩa rút gọn
-    const key = `${compactKey(candidate.term)}__${candidate.linked_parts.join('|')}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(candidate);
+    const candidate = normalizeSingleVocabEntry(item);
+    if (!candidate) continue;
+    const key = `${normalizeVocabKey(candidate.term)}__${candidate.linked_parts.map(normalizeVocabKey).join('|')}`;
+    const existingIdx = indexByKey.get(key);
+    if (existingIdx === undefined) {
+      indexByKey.set(key, out.length);
+      out.push(candidate);
+    } else {
+      const prev = out[existingIdx];
+      out[existingIdx] = {
+        ...prev,
+        pinyin: prev.pinyin || candidate.pinyin,
+        han_viet: !hasHanChar(prev.han_viet) && prev.han_viet ? prev.han_viet : candidate.han_viet || prev.han_viet,
+        pos: !hasHanChar(prev.pos) && prev.pos && prev.pos !== 'Từ vựng' ? prev.pos : candidate.pos || prev.pos,
+        type: !hasHanChar(prev.type) && prev.type && prev.type !== 'Từ vựng' ? prev.type : candidate.type || prev.type,
+        meaning: !isPlaceholderMeaning(prev.meaning) ? prev.meaning : candidate.meaning || prev.meaning,
+        example: prev.example || candidate.example || '',
+        linked_parts: prev.linked_parts?.length >= 2 ? prev.linked_parts : candidate.linked_parts || [],
+        linked_group: prev.linked_group || candidate.linked_group || '',
+        isLinked: Boolean(prev.isLinked || candidate.isLinked),
+        baseForm: prev.baseForm || candidate.baseForm || '',
+        sepNote: prev.sepNote || candidate.sepNote || '',
+      };
+    }
   }
   return out;
 }
@@ -646,28 +790,65 @@ function mergeVocabLists(existing, additions) {
   const extra = normalizeVocabList(additions);
   const map = new Map();
   for (const item of base) {
-    const k = compactKey(item.term);
-    map.set(k, item);
+    map.set(normalizeVocabKey(item.term), item);
   }
   for (const item of extra) {
-    const k = compactKey(item.term);
+    const k = normalizeVocabKey(item.term);
     const prev = map.get(k);
     if (!prev) {
       map.set(k, item);
     } else {
       map.set(k, {
         ...prev,
+        word: prev.word || item.word || item.term,
+        term: prev.term || item.term,
         pinyin: prev.pinyin || item.pinyin,
         han_viet: !hasHanChar(prev.han_viet) && prev.han_viet ? prev.han_viet : item.han_viet || prev.han_viet,
         pos: !hasHanChar(prev.pos) && prev.pos && prev.pos !== 'Từ vựng' ? prev.pos : item.pos || prev.pos,
-        meaning: prev.meaning || item.meaning,
-        linked_parts:
-          prev.linked_parts?.length >= 2 ? prev.linked_parts : item.linked_parts || [],
+        type: !hasHanChar(prev.type) && prev.type && prev.type !== 'Từ vựng' ? prev.type : item.type || prev.type,
+        meaning: !isPlaceholderMeaning(prev.meaning) ? prev.meaning : item.meaning || prev.meaning,
+        example: prev.example || item.example || '',
+        linked_parts: prev.linked_parts?.length >= 2 ? prev.linked_parts : item.linked_parts || [],
         linked_group: prev.linked_group || item.linked_group || '',
+        isLinked: Boolean(prev.isLinked || item.isLinked),
+        baseForm: prev.baseForm || item.baseForm || '',
+        sepNote: prev.sepNote || item.sepNote || '',
       });
     }
   }
   return Array.from(map.values());
+}
+
+// Tìm kiếm từ vựng đa tầng có chuẩn hóa (khớp trực tiếp -> mảnh liên kết)
+function lookupVocabEntry(queryTerm, vocabList) {
+  const qKey = normalizeVocabKey(queryTerm);
+  if (!qKey || !Array.isArray(vocabList) || vocabList.length === 0) return null;
+
+  for (const v of vocabList) {
+    if (!isPlainObject(v)) continue;
+    if (normalizeVocabKey(v.term) === qKey) return v;
+  }
+
+  for (const v of vocabList) {
+    if (!isPlainObject(v)) continue;
+    if (Array.isArray(v.linked_parts) && v.linked_parts.length >= 2) {
+      if (normalizeVocabKey(v.linked_parts.join('')) === qKey) return v;
+    }
+  }
+
+  return null;
+}
+
+function findContainingCompoundVocab(singleChar, vocabList) {
+  const ck = normalizeVocabKey(singleChar);
+  if (!ck || Array.from(ck).length !== 1 || !Array.isArray(vocabList)) return null;
+  return (
+    vocabList.find((v) => {
+      if (!isPlainObject(v)) return false;
+      const vk = normalizeVocabKey(v.term);
+      return Array.from(vk).length >= 2 && vk.includes(ck) && !isPlaceholderMeaning(v.meaning);
+    }) || null
+  );
 }
 
 function computeVocabCoverage(rawText, vocabList) {
@@ -675,18 +856,19 @@ function computeVocabCoverage(rawText, vocabList) {
   if (allChars.length === 0) return { covered: 0, total: 0, percent: 100, missing: [] };
   const coveredSet = new Set();
   for (const v of vocabList || []) {
-    for (const ch of String(v.term || '')) {
+    if (!isPlainObject(v)) continue;
+    for (const ch of Array.from(toCanonicalTraditional(v.term || ''))) {
       if (isHanChar(ch)) coveredSet.add(ch);
     }
     if (Array.isArray(v.linked_parts)) {
       for (const p of v.linked_parts) {
-        for (const ch of String(p || '')) {
+        for (const ch of Array.from(toCanonicalTraditional(p || ''))) {
           if (isHanChar(ch)) coveredSet.add(ch);
         }
       }
     }
   }
-  const missing = allChars.filter((ch) => !coveredSet.has(ch));
+  const missing = allChars.filter((ch) => !coveredSet.has(toCanonicalTraditional(ch)));
   const covered = allChars.length - missing.length;
   return {
     covered,
@@ -697,7 +879,7 @@ function computeVocabCoverage(rawText, vocabList) {
 }
 
 // ============================================================================
-// 3. BỘ PHÂN TÍCH BỐ CỤC, TÁCH CÂU HỎI/ĐÁP ÁN & SO LE TIẾNG VIỆT
+// 3. PHÂN TÍCH BỐ CỤC, KIỂM TRA ĐỘ ĐẦY ĐỦ DỊCH & SO LE TIẾNG VIỆT
 // ============================================================================
 
 function normalizeCircledChars(text) {
@@ -708,31 +890,24 @@ function formatQuizLines(input) {
   let text = normalizeCircledChars(String(input || '').replace(/\r\n/g, '\n'));
   if (!text.trim()) return '';
 
-  // Chèn xuống dòng trước số câu hỏi dính liền sau câu trước
-  text = text.replace(/([。？！；\sⒶ-Ⓕ])\s*((?:(?:\d{1,3})\s*[.、)\]]|\(\s*\d{1,3}\s*\))\s*)(?=[Ⓐ-Ⓕ(A-Za-z\u3400-\u9fff])/g, (m, prev, num) => {
-    if (prev.trim() === '' && m.startsWith('\n')) return m;
-    return `${prev.trimEnd()}\n\n${num.trim()} `;
-  });
-
-  // Tách các phương án Ⓐ Ⓑ Ⓒ Ⓓ Ⓔ Ⓕ
+  text = text.replace(
+    /([。？！；\sⒶ-Ⓕ])\s*((?:(?:\d{1,3})\s*[.、)\]]|\(\s*\d{1,3}\s*\))\s*)(?=[Ⓐ-Ⓕ(A-Za-z\u3400-\u9fff\u{20000}-\u{323af}])/gu,
+    (m, prev, num) => {
+      if (prev.trim() === '' && m.startsWith('\n')) return m;
+      return `${prev.trimEnd()}\n\n${num.trim()} `;
+    }
+  );
   text = text.replace(/([^\n\s])\s*([Ⓐ-Ⓕ])\s*/g, '$1\n$2 ');
   text = text.replace(/(\d{1,3}\s*[.、)\]])\s*\n+([Ⓐ-Ⓕ])/g, '$1 $2');
-
-  // Tách các phương án dạng (A) (B) (C) (D)
   text = text.replace(/([^\n])\s+(\(\s*[A-Fa-f]\s*\))\s*/g, '$1\n$2 ');
+  text = text.replace(/([^\nA-Za-z])\s+([A-F][.)、])\s+(?=[\u3400-\u9fff\u{20000}-\u{323af}])/gu, '$1\n$2 ');
 
-  // Tách các phương án dạng "A. " "B. " "C. " "D. " khi đứng sau dấu câu / khoảng trắng
-  text = text.replace(/([^\nA-Za-z])\s+([A-F][.)、])\s+(?=[\u3400-\u9fff])/g, '$1\n$2 ');
-
-  // Gom các dòng trống thừa
-  text = text
+  return text
     .split('\n')
     .map((l) => l.replace(/[ \t]+$/g, ''))
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
-
-  return text;
 }
 
 function isQuizQuestionStart(line) {
@@ -759,7 +934,7 @@ function splitQuizOptionLabel(line) {
   return { label: m[1].trim(), rest: m[2].trim() };
 }
 
-// Chuyển văn bản thô thành các khối có cấu trúc (quiz, bảng, cặp nhãn-giá trị, đoạn văn)
+// Chuyển văn bản thô thành các khối có cấu trúc
 function parseStructuredBlocks(rawText) {
   const text = normalizeCircledChars(String(rawText || '').replace(/\r\n/g, '\n')).trim();
   if (!text) return [];
@@ -781,7 +956,6 @@ function parseStructuredBlocks(rawText) {
       while (i < lines.length) {
         const cur = lines[i].trim();
         if (!cur || !cur.includes('|')) break;
-        // Bỏ dòng kẻ |---|---|
         if (/^\|?[\s:-]+\|[\s|:-]+\|?$/.test(cur)) {
           i += 1;
           continue;
@@ -799,13 +973,12 @@ function parseStructuredBlocks(rawText) {
       }
     }
 
-    // 2. Nhóm câu hỏi trắc nghiệm (1. Ⓐ ... Ⓑ ...)
+    // 2. Nhóm câu hỏi trắc nghiệm
     if (isQuizQuestionStart(line)) {
       const questions = [];
       while (i < lines.length) {
         const cur = lines[i].trim();
         if (!cur) {
-          // Xem tiếp sau dòng trống có phải câu hỏi kế tiếp không
           let j = i + 1;
           while (j < lines.length && !lines[j].trim()) j += 1;
           if (j < lines.length && isQuizQuestionStart(lines[j].trim())) {
@@ -846,7 +1019,6 @@ function parseStructuredBlocks(rawText) {
         questions.push({ label, stem, options });
       }
       if (questions.length > 0) {
-        // Mặc định đề trắc nghiệm >= 2 câu có phương án sẽ gợi ý xếp 2 cột giống sách
         const hasOpts = questions.some((q) => q.options.length >= 2);
         blocks.push({
           type: 'quiz_group',
@@ -857,8 +1029,8 @@ function parseStructuredBlocks(rawText) {
       }
     }
 
-    // 3. Cặp nhãn - giá trị (時間：..., 地點：...)
-    if (/^[\u3400-\u9fffA-Za-z0-9\s]{1,8}[：:]\s*\S+/.test(line) && !isQuizOptionLine(line)) {
+    // 3. Cặp nhãn - giá trị
+    if (/^[\u3400-\u9fff\u{20000}-\u{323af}A-Za-z0-9\s]{1,8}[：:]\s*\S+/u.test(line) && !isQuizOptionLine(line)) {
       const items = [];
       while (i < lines.length) {
         const cur = lines[i].trim();
@@ -901,7 +1073,7 @@ function parseStructuredBlocks(rawText) {
   return blocks;
 }
 
-// Tách câu Tiếng Trung giữ nguyên dấu câu cuối (dùng cho dịch so le từng câu)
+// Tách câu Tiếng Trung giữ nguyên dấu câu cuối
 function splitChineseSentences(text) {
   const s = String(text || '').trim();
   if (!s) return [];
@@ -919,134 +1091,354 @@ function splitVietnameseSentences(text) {
   return matches.map((m) => m.trim()).filter(Boolean);
 }
 
-// Tìm các cặp (câu Tiếng Trung, dòng dịch Tiếng Việt) so le từ aligned_segments
+// Trích xuất toàn bộ danh sách câu/đoạn tiếng Trung cần có bản dịch tiếng Việt từ rawText
+function extractExpectedUnitsForTranslation(rawText) {
+  const clean = normalizeCircledChars(String(rawText || '').replace(/\r\n/g, '\n')).trim();
+  if (!clean) return [];
+
+  const units = [];
+  const seen = new Set();
+
+  for (const rawLine of clean.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    if (line.includes('|') && !/^\|?[\s:-]+\|[\s|:-]+\|?$/.test(line)) {
+      const cells = line
+        .replace(/^\||\|$/g, '')
+        .split('|')
+        .map((c) => c.trim())
+        .filter((c) => hasHanChar(c));
+      for (const cell of cells) {
+        for (const sent of splitChineseSentences(cell)) {
+          const hk = hanOnlyKey(sent);
+          if (hk && !seen.has(hk)) {
+            seen.add(hk);
+            units.push(sent);
+          }
+        }
+      }
+      continue;
+    }
+
+    const strippedLine = stripLeadingLabel(line);
+    if (!hasHanChar(strippedLine)) continue;
+
+    const sents = splitChineseSentences(strippedLine);
+    for (const sent of sents) {
+      const cleanedSent = sent.trim();
+      if (!hasHanChar(cleanedSent)) continue;
+      const hk = hanOnlyKey(cleanedSent);
+      if (hk && !seen.has(hk)) {
+        seen.add(hk);
+        units.push(cleanedSent);
+      }
+    }
+  }
+
+  return units;
+}
+
+// Kiểm tra 1 chuỗi tiếng Việt có thực sự là bản dịch hợp lệ (không rỗng, không copy nguyên chữ Hán)
+function isValidVietnameseText(viText) {
+  const s = String(viText || '').trim();
+  if (!s) return false;
+  const hanCount = countHanChars(s);
+  const nonSpaceLen = Array.from(s.replace(/\s+/g, '')).length;
+  if (nonSpaceLen === 0) return false;
+  if (hanCount > 0 && hanCount / nonSpaceLen > 0.65) return false;
+  return true;
+}
+
+// Tự kiểm tra độ đầy đủ bản dịch: so sánh số câu tiếng Trung trích xuất với số câu có nghĩa Việt
+function checkTranslationCompleteness(rawText, translation, finishReason = '') {
+  const truncated = finishReason === 'MAX_TOKENS' || finishReason === 'length';
+  const expectedUnits = extractExpectedUnitsForTranslation(rawText);
+  const segments = Array.isArray(translation?.aligned_segments)
+    ? translation.aligned_segments.filter(isPlainObject)
+    : [];
+
+  if (expectedUnits.length === 0) {
+    return {
+      isComplete: !truncated,
+      truncated,
+      expectedCount: 0,
+      matchedCount: 0,
+      missingUnits: [],
+      coverageRatio: truncated ? 0 : 1,
+    };
+  }
+
+  const validSegKeys = [];
+  for (const seg of segments) {
+    const vi = String(seg.vietnamese ?? seg.v ?? '').trim();
+    if (!isValidVietnameseText(vi)) continue;
+    const zh = String(seg.traditional ?? seg.t ?? '').trim();
+    const hk = hanOnlyKey(zh);
+    const sk = hanOnlyKey(stripSpeakerPrefix(zh));
+    if (hk) validSegKeys.push({ hk, sk, len: Array.from(hk).length });
+  }
+
+  const missingUnits = [];
+  let matchedCount = 0;
+
+  for (const unit of expectedUnits) {
+    const uHk = hanOnlyKey(unit);
+    const uSk = hanOnlyKey(stripSpeakerPrefix(unit));
+    const uLen = Array.from(uSk || uHk).length;
+    const uSkLen = Array.from(uSk).length;
+
+    const matched = validSegKeys.some((item) => {
+      if (item.hk === uHk || (uSk && item.sk === uSk)) return true;
+      if (uLen >= 4 && item.hk.includes(uHk)) return true;
+      if (uSkLen >= 4 && item.sk.includes(uSk)) return true;
+      const itemSkLen = Array.from(item.sk).length;
+      if (itemSkLen >= 4 && uSkLen >= 4 && uSk.includes(item.sk)) {
+        return itemSkLen / uSkLen >= 0.85;
+      }
+      return false;
+    });
+
+    if (matched) matchedCount += 1;
+    else missingUnits.push(unit);
+  }
+
+  const coverageRatio = matchedCount / expectedUnits.length;
+  return {
+    isComplete: !truncated && missingUnits.length === 0,
+    truncated,
+    expectedCount: expectedUnits.length,
+    matchedCount,
+    missingUnits,
+    coverageRatio,
+  };
+}
+
+// [Bản vá QA #5] Chặn ghi đè bản cũ khi bản mới tụt mạnh số chữ Hán (trừ khi vừa Crop ảnh: allowShorter = true)
+function validateTranslationPayload(result, previousRawText = '', { allowShorter = false } = {}) {
+  if (!isPlainObject(result)) {
+    return { valid: false, reason: 'Dữ liệu trả về không đúng định dạng đối tượng.' };
+  }
+  const rawText = String(result.rawText || '').trim();
+  const tr = result.translation;
+  if (!rawText) {
+    return { valid: false, reason: 'Văn bản trích xuất bị rỗng.' };
+  }
+
+  const prevHanCount = countHanChars(previousRawText);
+  const nextHanCount = countHanChars(rawText);
+  if (prevHanCount >= 5 && nextHanCount === 0) {
+    return { valid: false, reason: 'Kết quả mới không chứa ký tự tiếng Trung nào.' };
+  }
+  if (!allowShorter && prevHanCount >= 40 && nextHanCount < Math.round(prevHanCount * 0.45)) {
+    return {
+      valid: false,
+      reason: `Kết quả mới bị thiếu nghiêm trọng (${nextHanCount}/${prevHanCount} chữ Hán). Đã giữ nguyên bản cũ.`,
+    };
+  }
+  if (!isPlainObject(tr) || !Array.isArray(tr.aligned_segments) || tr.aligned_segments.length === 0) {
+    return { valid: false, reason: 'Thiếu hoàn toàn mảng câu dịch đối chiếu.' };
+  }
+  const validViCount = tr.aligned_segments.filter(
+    (s) => isPlainObject(s) && isValidVietnameseText(s.vietnamese ?? s.v ?? '')
+  ).length;
+  if (validViCount === 0) {
+    return { valid: false, reason: 'Không có câu nào chứa bản dịch tiếng Việt hợp lệ.' };
+  }
+  if (result.truncated && validViCount < 1) {
+    return { valid: false, reason: 'JSON phản hồi bị cắt cụt do giới hạn token.' };
+  }
+  return { valid: true, reason: '' };
+}
+
+// Tạo chỉ mục tìm kiếm nhanh trên aligned_segments
+function buildSegmentIndex(segments) {
+  const segList = Array.isArray(segments) ? segments.filter(isPlainObject) : [];
+  const byCompact = new Map();
+  const byHan = new Map();
+  const bySpeakerStrippedHan = new Map();
+
+  for (const seg of segList) {
+    const zh = String(seg.traditional ?? seg.t ?? '').trim();
+    if (!zh) continue;
+    const ck = compactKey(zh);
+    const hk = hanOnlyKey(zh);
+    const sk = hanOnlyKey(stripSpeakerPrefix(zh));
+    if (ck && !byCompact.has(ck)) byCompact.set(ck, seg);
+    if (hk && !byHan.has(hk)) byHan.set(hk, seg);
+    if (sk && !bySpeakerStrippedHan.has(sk)) bySpeakerStrippedHan.set(sk, seg);
+  }
+
+  return { segList, byCompact, byHan, bySpeakerStrippedHan };
+}
+
+function findBestSegmentForSentence(sentence, idx) {
+  const clean = String(sentence || '').trim();
+  if (!clean) return null;
+  const ck = compactKey(clean);
+  const hk = hanOnlyKey(clean);
+  const sk = hanOnlyKey(stripSpeakerPrefix(clean));
+
+  if (ck && idx.byCompact.has(ck)) return idx.byCompact.get(ck);
+  if (hk && idx.byHan.has(hk)) return idx.byHan.get(hk);
+  if (sk && idx.bySpeakerStrippedHan.has(sk)) return idx.bySpeakerStrippedHan.get(sk);
+
+  const skLen = Array.from(sk).length;
+  if (skLen >= 4) {
+    let best = null;
+    let bestScore = 0;
+    for (const seg of idx.segList) {
+      const segSk = hanOnlyKey(stripSpeakerPrefix(seg.traditional ?? seg.t ?? ''));
+      const segSkLen = Array.from(segSk).length;
+      if (!segSk || segSkLen < 3) continue;
+      if (segSk === sk) return seg;
+      if (segSk.includes(sk)) {
+        const ratio = skLen / segSkLen;
+        if (ratio >= 0.7 && ratio > bestScore) {
+          best = seg;
+          bestScore = ratio;
+        }
+      } else if (sk.includes(segSk)) {
+        const ratio = segSkLen / skLen;
+        if (ratio >= 0.7 && ratio > bestScore) {
+          best = seg;
+          bestScore = ratio;
+        }
+      }
+    }
+    if (best) return best;
+  }
+
+  return null;
+}
+
+// Tìm các cặp (câu Tiếng Trung, Pinyin, dòng dịch Tiếng Việt) SO LE cho mọi đoạn / đề dẫn nhiều câu
 function findParagraphSegmentMatches(paraText, segments) {
   const cleanPara = String(paraText || '').trim();
   if (!cleanPara) return [];
 
-  const segList = Array.isArray(segments) ? segments : [];
+  const idx = buildSegmentIndex(segments);
   const lines = cleanPara
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
 
-  // Tìm bản đồ khớp trực tiếp theo khóa rút gọn
-  const segByCompact = new Map();
-  for (const seg of segList) {
-    const k = compactKey(seg.traditional || seg.t || '');
-    if (k) segByCompact.set(k, seg);
-  }
-
   const out = [];
   for (const line of lines) {
-    const lineKey = compactKey(line);
-    // 1. Thử tách từng câu trong dòng trước để luôn hiển thị so le
     const zhSents = splitChineseSentences(line);
+    const wholeSeg = findBestSegmentForSentence(line, idx);
+
     if (zhSents.length > 1) {
-      const exactAll = zhSents.every((zs) => segByCompact.has(compactKey(zs)));
-      if (exactAll) {
-        for (const zs of zhSents) {
-          const matched = segByCompact.get(compactKey(zs));
+      const perSentMatches = zhSents.map((zs) => findBestSegmentForSentence(zs, idx));
+      const matchedCount = perSentMatches.filter((m) =>
+        isValidVietnameseText(m?.vietnamese ?? m?.v ?? '')
+      ).length;
+
+      if (matchedCount === zhSents.length) {
+        for (let i = 0; i < zhSents.length; i += 1) {
+          const m = perSentMatches[i];
           out.push({
-            zh: zs,
-            pinyin: matched?.pinyin || matched?.p || '',
-            vi: matched?.vietnamese || matched?.v || '',
+            zh: zhSents[i],
+            pinyin: m?.pinyin ?? m?.p ?? '',
+            vi: m?.vietnamese ?? m?.v ?? '',
           });
         }
         continue;
       }
 
-      // Thử tìm segment nguyên đoạn rồi tách câu Việt song song nếu số câu khớp
-      const wholeSeg =
-        segByCompact.get(lineKey) ||
-        segList.find((sg) => {
-          const sk = compactKey(sg.traditional || sg.t || '');
-          return sk && (sk === lineKey || (sk.length > 12 && lineKey.includes(sk)) || (lineKey.length > 12 && sk.includes(lineKey)));
-        });
-
-      if (wholeSeg) {
-        const viSents = splitVietnameseSentences(wholeSeg.vietnamese || wholeSeg.v || '');
+      if (wholeSeg && isValidVietnameseText(wholeSeg.vietnamese ?? wholeSeg.v ?? '')) {
+        const viSents = splitVietnameseSentences(wholeSeg.vietnamese ?? wholeSeg.v ?? '');
         if (viSents.length === zhSents.length) {
-          for (let idx = 0; idx < zhSents.length; idx += 1) {
+          for (let i = 0; i < zhSents.length; i += 1) {
             out.push({
-              zh: zhSents[idx],
+              zh: zhSents[i],
               pinyin: '',
-              vi: viSents[idx] || '',
+              vi: viSents[i] || '',
             });
           }
           continue;
         }
+        const wSk = hanOnlyKey(stripSpeakerPrefix(wholeSeg.traditional ?? wholeSeg.t ?? ''));
+        const lSk = hanOnlyKey(stripSpeakerPrefix(line));
+        if (lSk && Array.from(wSk).length >= Array.from(lSk).length * 0.75) {
+          for (let i = 0; i < zhSents.length - 1; i += 1) {
+            const pm = perSentMatches[i];
+            out.push({
+              zh: zhSents[i],
+              pinyin: pm?.pinyin ?? pm?.p ?? '',
+              vi: '',
+            });
+          }
+          out.push({
+            zh: zhSents[zhSents.length - 1],
+            pinyin: '',
+            vi: wholeSeg.vietnamese ?? wholeSeg.v ?? '',
+          });
+          continue;
+        }
       }
 
-      // Nếu không tách khớp hoàn toàn từng câu, thử khớp con từng câu theo substring
-      const partialMatches = zhSents.map((zs) => {
-        const zk = compactKey(zs);
-        return (
-          segByCompact.get(zk) ||
-          segList.find((sg) => {
-            const sk = compactKey(sg.traditional || sg.t || '');
-            return sk && zk && sk.length >= 4 && (zk.includes(sk) || sk.includes(zk));
-          }) ||
-          null
-        );
-      });
-      const distinctViCount = new Set(
-        partialMatches.filter(Boolean).map((m) => m.vietnamese || m.v || '')
-      ).size;
-
-      if (distinctViCount >= 2 || (wholeSeg && zhSents.length <= 1)) {
-        for (let idx = 0; idx < zhSents.length; idx += 1) {
-          const pm = partialMatches[idx];
+      if (matchedCount > 0) {
+        for (let i = 0; i < zhSents.length; i += 1) {
+          const pm = perSentMatches[i];
           out.push({
-            zh: zhSents[idx],
-            pinyin: pm?.pinyin || pm?.p || '',
-            vi: pm?.vietnamese || pm?.v || '',
+            zh: zhSents[i],
+            pinyin: pm?.pinyin ?? pm?.p ?? '',
+            vi: pm?.vietnamese ?? pm?.v ?? '',
+            missingVi: !isValidVietnameseText(pm?.vietnamese ?? pm?.v ?? ''),
           });
         }
         continue;
       }
+
+      for (let i = 0; i < zhSents.length; i += 1) {
+        out.push({
+          zh: zhSents[i],
+          pinyin: '',
+          vi: '',
+          missingVi: true,
+        });
+      }
+      continue;
     }
 
-    // 2. Fallback: khớp cả dòng
-    const matched =
-      segByCompact.get(lineKey) ||
-      segList.find((sg) => {
-        const sk = compactKey(sg.traditional || sg.t || '');
-        return sk && lineKey && (sk.includes(lineKey) || lineKey.includes(sk));
-      }) ||
-      null;
-
+    const matched = wholeSeg || findBestSegmentForSentence(line, idx);
+    const vi = matched?.vietnamese ?? matched?.v ?? '';
     out.push({
       zh: line,
-      pinyin: matched?.pinyin || matched?.p || '',
-      vi: matched?.vietnamese || matched?.v || '',
+      pinyin: matched?.pinyin ?? matched?.p ?? '',
+      vi,
+      missingVi: hasHanChar(line) && !isValidVietnameseText(vi),
     });
   }
 
   return out;
 }
 
-function findSingleLineTranslation(lineText, segments) {
+// Tìm nghĩa Việt cho 1 dòng ngắn duy nhất (truyền thêm optionLabel khi gọi cho phương án trắc nghiệm)
+function findSingleLineTranslation(lineText, segments, optionLabel = null) {
   const clean = String(lineText || '').trim();
   if (!clean) return '';
-  const targetKey = compactKey(clean);
-  const strippedKey = compactKey(stripLeadingLabel(clean));
-  const segList = Array.isArray(segments) ? segments : [];
+  const idx = buildSegmentIndex(segments);
+  const cleanLabel = (txt) =>
+    optionLabel !== null
+      ? stripOptionTranslationLabel(txt, optionLabel)
+      : stripLeadingLabel(txt);
 
-  for (const seg of segList) {
-    const sk = compactKey(seg.traditional || seg.t || '');
-    const ssk = compactKey(stripLeadingLabel(seg.traditional || seg.t || ''));
-    if (!sk) continue;
-    if (sk === targetKey || (strippedKey && (ssk === strippedKey || sk === strippedKey))) {
-      return stripLeadingLabel(seg.vietnamese || seg.v || '');
-    }
+  const direct = findBestSegmentForSentence(clean, idx);
+  if (direct) {
+    return cleanLabel(direct.vietnamese ?? direct.v ?? '');
   }
-  for (const seg of segList) {
-    const sk = compactKey(seg.traditional || seg.t || '');
-    if (sk && strippedKey && strippedKey.length >= 4 && (sk.includes(strippedKey) || strippedKey.includes(sk))) {
-      return stripLeadingLabel(seg.vietnamese || seg.v || '');
-    }
+
+  const sents = splitChineseSentences(clean);
+  if (sents.length > 1) {
+    const parts = sents
+      .map((s) => findBestSegmentForSentence(s, idx))
+      .map((m) => cleanLabel(m?.vietnamese ?? m?.v ?? ''))
+      .filter(Boolean);
+    if (parts.length > 0) return parts.join(' ');
   }
+
   return '';
 }
 
@@ -1054,14 +1446,140 @@ function deriveRawFromSegments(segments) {
   if (!Array.isArray(segments) || segments.length === 0) return '';
   return formatQuizLines(
     segments
+      .filter(isPlainObject)
       .map((s) => String(s.traditional || s.t || '').trim())
       .filter(Boolean)
       .join('\n')
   );
 }
 
+// [Bản vá QA #1] Chia nhỏ văn bản dài (tự hạ xuống mức dấu phẩy / độ dài cứng nếu 1 câu quá dài không dấu chấm)
+function splitTextIntoTranslationChunks(rawText, maxCharsPerChunk = 420) {
+  const clean = String(rawText || '').trim();
+  if (!clean) return [];
+  const safeMax = Math.max(80, maxCharsPerChunk);
+  const paragraphs = clean.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+  const chunks = [];
+  let buf = '';
+
+  const pushByClauseOrLength = (sent) => {
+    const clauses = sent.match(/[^，,、；;]+[，,、；;]*/g) || [sent];
+    for (const cl of clauses) {
+      if ((buf + cl).length > safeMax && buf.trim()) {
+        chunks.push(buf.trim());
+        buf = '';
+      }
+      if (cl.length > safeMax) {
+        const chars = Array.from(cl);
+        for (let idx = 0; idx < chars.length; idx += safeMax) {
+          const piece = chars.slice(idx, idx + safeMax).join('');
+          if ((buf + piece).length > safeMax && buf.trim()) {
+            chunks.push(buf.trim());
+            buf = '';
+          }
+          buf += piece;
+        }
+      } else {
+        buf += cl;
+      }
+    }
+  };
+
+  const pushPieces = (text) => {
+    const lines = text.split('\n');
+    for (const ln of lines) {
+      if ((buf + '\n' + ln).length > safeMax && buf.trim()) {
+        chunks.push(buf.trim());
+        buf = '';
+      }
+      if (ln.length > safeMax) {
+        const sents = splitChineseSentences(ln);
+        for (const s of sents) {
+          if ((buf + s).length > safeMax && buf.trim()) {
+            chunks.push(buf.trim());
+            buf = '';
+          }
+          if (s.length > safeMax) {
+            pushByClauseOrLength(s);
+          } else {
+            buf += (buf ? ' ' : '') + s;
+          }
+        }
+      } else {
+        buf += (buf ? '\n' : '') + ln;
+      }
+    }
+  };
+
+  for (const para of paragraphs) {
+    if ((buf + '\n\n' + para).length > safeMax && buf.trim()) {
+      chunks.push(buf.trim());
+      buf = '';
+    }
+    if (para.length > safeMax) {
+      pushPieces(para);
+    } else {
+      buf += (buf ? '\n\n' : '') + para;
+    }
+  }
+  if (buf.trim()) chunks.push(buf.trim());
+  return chunks;
+}
+
+// Gộp các segment bổ sung vào danh sách aligned_segments gốc, giữ thứ tự câu theo rawText
+function mergeAlignedSegments(rawText, existingSegments, additionSegments) {
+  const pool = [...(Array.isArray(existingSegments) ? existingSegments.filter(isPlainObject) : [])];
+  const extras = Array.isArray(additionSegments) ? additionSegments.filter(isPlainObject) : [];
+
+  for (const add of extras) {
+    const zh = normalizeCircledChars(String(add.traditional ?? add.t ?? '').trim());
+    const py = String(add.pinyin ?? add.p ?? '').trim();
+    const vi = String(add.vietnamese ?? add.v ?? '').trim();
+    if (!zh && !vi) continue;
+
+    const addSk = hanOnlyKey(stripSpeakerPrefix(zh));
+    const existIdx = pool.findIndex((seg) => {
+      const sSk = hanOnlyKey(stripSpeakerPrefix(seg.traditional ?? seg.t ?? ''));
+      return addSk && sSk && addSk === sSk;
+    });
+
+    if (existIdx !== -1) {
+      const prev = pool[existIdx];
+      pool[existIdx] = {
+        traditional: prev.traditional || zh,
+        pinyin: prev.pinyin || py,
+        vietnamese: isValidVietnameseText(vi) ? vi : prev.vietnamese || vi,
+      };
+    } else {
+      pool.push({ traditional: zh, pinyin: py, vietnamese: vi });
+    }
+  }
+
+  const expected = extractExpectedUnitsForTranslation(rawText);
+  if (expected.length === 0) return pool;
+
+  const orderMap = new Map();
+  expected.forEach((u, i) => {
+    const sk = hanOnlyKey(stripSpeakerPrefix(u));
+    if (sk && !orderMap.has(sk)) orderMap.set(sk, i);
+  });
+
+  return pool
+    .map((seg, origIdx) => {
+      const sk = hanOnlyKey(stripSpeakerPrefix(seg.traditional || ''));
+      let pos = orderMap.has(sk) ? orderMap.get(sk) : 100000 + origIdx;
+      if (pos >= 100000 && Array.from(sk).length >= 4) {
+        const hit = expected.findIndex((u) => hanOnlyKey(stripSpeakerPrefix(u)).includes(sk));
+        if (hit !== -1) pos = hit;
+      }
+      return { seg, pos };
+    })
+    .sort((a, b) => a.pos - b.pos)
+    .map((x) => x.seg);
+}
+
 // ============================================================================
-// 4. BỘ TÁCH ÂM TIẾT & GHÉP PINYIN NGỮ CẢNH (CHUẨN ĐA ÂM & COPY DỄ DÀNG)
+// 4. BỘ TÁCH ÂM TIẾT & GHÉP PINYIN NGỮ CẢNH
 // ============================================================================
 
 function convertToneNumberToMark(syllable) {
@@ -1071,7 +1589,6 @@ function convertToneNumberToMark(syllable) {
   const tone = parseInt(m[2], 10);
   if (tone === 5) return base.replace(/v/g, 'ü');
 
-  // Quy tắc đặt dấu: a/e ưu tiên trước, rồi ou (lên o), còn lại nguyên âm cuối
   let targetIdx = -1;
   if (base.includes('a')) targetIdx = base.indexOf('a');
   else if (base.includes('e')) targetIdx = base.indexOf('e');
@@ -1103,7 +1620,6 @@ function stripToneToBase(s) {
     .replace(/[1-5]/g, '');
 }
 
-// Tách 1 token liền (như "Táiwān", "fāngfǎ", "Xī'ān") thành mảng các âm tiết Pinyin
 function splitConcatenatedPinyinToken(rawToken) {
   const token = String(rawToken || '')
     .trim()
@@ -1111,23 +1627,19 @@ function splitConcatenatedPinyinToken(rawToken) {
     .replace(/[.,!?;:'"“”‘’()（）\[\]【】「」『』、，。！？；：—–…·]+$/, '');
   if (!token) return [];
 
-  // Tách theo dấu nháy đơn hoặc gạch nối
   if (/['’\-]/.test(token)) {
     return token.split(/['’\-]+/).flatMap((part) => splitConcatenatedPinyinToken(part));
   }
 
-  // Hỗ trợ dạng số thanh điệu viết liền như zhong1guo2
   if (/[1-5]/.test(token) && /^[a-zA-ZüÜvV:1-5]+$/.test(token)) {
     const parts = token.match(/[a-zA-ZüÜvV:]+[1-5]?/g) || [];
     if (parts.length > 0) return parts.map(convertToneNumberToMark);
   }
 
-  // Bỏ qua từ số hoặc ký hiệu ASCII không mang âm thanh điệu nếu là nhãn tiếng Anh dài
   const base = stripToneToBase(token);
   if (!/^[a-zv]+$/.test(base)) return [];
   if (PINYIN_SYLLABLE_SET.has(base)) return [token.replace(/v/gi, 'ü')];
 
-  // Quy hoạch động tách từ tối ưu thành chuỗi âm tiết hợp lệ
   const n = base.length;
   const dp = new Array(n + 1).fill(null);
   dp[0] = [];
@@ -1159,23 +1671,22 @@ function splitPinyinSyllables(pinyinStr) {
   const rawTokens = cleaned.split(/\s+/);
   const out = [];
   for (const tk of rawTokens) {
-    const pieces = splitConcatenatedPinyinToken(tk);
-    out.push(...pieces);
+    out.push(...splitConcatenatedPinyinToken(tk));
   }
   return out;
 }
 
-// Xây dựng bản đồ Pinyin theo ngữ cảnh (ưu tiên từng câu đối chiếu -> từ vựng -> bản đồ bổ sung -> tần suất cao)
 function buildContextualPinyinData(rawText, translation) {
   const segments = Array.isArray(translation?.aligned_segments)
-    ? translation.aligned_segments
+    ? translation.aligned_segments.filter(isPlainObject)
     : [];
   const vocabList = Array.isArray(translation?.vocabulary_breakdown)
-    ? translation.vocabulary_breakdown
+    ? translation.vocabulary_breakdown.filter(isPlainObject)
     : [];
-  const extraCharMap = translation?.pinyin_char_map || {};
+  const extraCharMap = isPlainObject(translation?.pinyin_char_map)
+    ? translation.pinyin_char_map
+    : {};
 
-  // 1. Bản đồ Pinyin theo từng câu đối chiếu (khớp đúng ngữ cảnh chữ đa âm)
   const lineSyllablesMap = new Map();
   const charFreq = new Map();
 
@@ -1195,18 +1706,24 @@ function buildContextualPinyinData(rawText, translation) {
     if (hanChars.length > 0 && syllables.length === hanChars.length) {
       const k = compactKey(zh);
       if (k) lineSyllablesMap.set(k, { hanChars, syllables });
-      const sk = compactKey(stripLeadingLabel(zh));
-      if (sk) lineSyllablesMap.set(sk, { hanChars: Array.from(stripLeadingLabel(zh)).filter(isHanChar), syllables: syllables.slice(syllables.length - Array.from(stripLeadingLabel(zh)).filter(isHanChar).length) });
+      const stripped = stripLeadingLabel(zh);
+      const strippedHan = Array.from(stripped).filter(isHanChar);
+      const sk = compactKey(stripped);
+      if (sk && strippedHan.length > 0) {
+        lineSyllablesMap.set(sk, {
+          hanChars: strippedHan,
+          syllables: syllables.slice(syllables.length - strippedHan.length),
+        });
+      }
       for (let i = 0; i < hanChars.length; i += 1) {
         recordCharPinyin(hanChars[i], syllables[i]);
       }
     }
   }
 
-  // 2. Bổ sung từ bảng từ vựng (xử lý cả từ ghép và từ ly hợp)
   const vocabPinyinMap = new Map();
   for (const v of vocabList) {
-    const term = String(v.term || '').trim();
+    const term = String(v.term || v.word || '').trim();
     const py = String(v.pinyin || '').trim();
     if (!term || !py) continue;
     const parts = extractLinkedParts(term);
@@ -1217,7 +1734,7 @@ function buildContextualPinyinData(rawText, translation) {
           const chars = Array.from(parts[idx]).filter(isHanChar);
           const syls = splitPinyinSyllables(pyParts[idx]);
           if (chars.length === syls.length && chars.length > 0) {
-            vocabPinyinMap.set(parts[idx], syls);
+            vocabPinyinMap.set(normalizeVocabKey(parts[idx]), syls);
             chars.forEach((c, i) => recordCharPinyin(c, syls[i]));
           }
         }
@@ -1227,12 +1744,11 @@ function buildContextualPinyinData(rawText, translation) {
     const chars = Array.from(term).filter(isHanChar);
     const syls = splitPinyinSyllables(py);
     if (chars.length > 0 && chars.length === syls.length) {
-      vocabPinyinMap.set(term, syls);
+      vocabPinyinMap.set(normalizeVocabKey(term), syls);
       chars.forEach((c, i) => recordCharPinyin(c, syls[i]));
     }
   }
 
-  // 3. Bổ sung từ pinyin_char_map do nút "Bổ sung Pinyin" quét bù
   const fallbackCharMap = new Map();
   for (const [ch, counts] of charFreq.entries()) {
     let bestPy = '';
@@ -1251,19 +1767,16 @@ function buildContextualPinyinData(rawText, translation) {
     }
   }
 
-  // Hàm lấy mảng Pinyin theo từng chữ Hán của 1 đoạn/câu
   const getPinyinForLine = (lineText, knownLinePinyin = '') => {
     const clean = String(lineText || '').trim();
     const hanChars = Array.from(clean).filter(isHanChar);
     if (hanChars.length === 0) return [];
 
-    // Ưu tiên 1: Pinyin truyền kèm theo segment đã khớp
     if (knownLinePinyin) {
       const syls = splitPinyinSyllables(knownLinePinyin);
       if (syls.length === hanChars.length) return syls;
     }
 
-    // Ưu tiên 2: khớp cả câu trong lineSyllablesMap
     const k = compactKey(clean);
     const sk = compactKey(stripLeadingLabel(clean));
     const exact = lineSyllablesMap.get(k) || (sk ? lineSyllablesMap.get(sk) : null);
@@ -1271,14 +1784,13 @@ function buildContextualPinyinData(rawText, translation) {
       return exact.syllables;
     }
 
-    // Ưu tiên 3: khớp chuỗi con dài từ vocabPinyinMap (ưu tiên cụm 4 -> 1 chữ) + fallback
     const result = new Array(hanChars.length).fill('');
     let idx = 0;
     while (idx < hanChars.length) {
       let matched = false;
       for (let len = Math.min(6, hanChars.length - idx); len >= 2; len -= 1) {
         const sub = hanChars.slice(idx, idx + len).join('');
-        const syls = vocabPinyinMap.get(sub);
+        const syls = vocabPinyinMap.get(normalizeVocabKey(sub));
         if (syls && syls.length === len) {
           for (let j = 0; j < len; j += 1) result[idx + j] = syls[j];
           idx += len;
@@ -1288,7 +1800,7 @@ function buildContextualPinyinData(rawText, translation) {
       }
       if (!matched) {
         const ch = hanChars[idx];
-        const single = vocabPinyinMap.get(ch)?.[0] || fallbackCharMap.get(ch) || '';
+        const single = vocabPinyinMap.get(normalizeVocabKey(ch))?.[0] || fallbackCharMap.get(ch) || '';
         result[idx] = single;
         idx += 1;
       }
@@ -1296,12 +1808,11 @@ function buildContextualPinyinData(rawText, translation) {
     return result;
   };
 
-  // Tính % độ bao phủ Pinyin trên toàn bộ văn bản gốc
   const uniqueChars = extractUniqueHanChars(rawText);
   let coveredCount = 0;
   const missingChars = [];
   for (const ch of uniqueChars) {
-    if (fallbackCharMap.get(ch) || vocabPinyinMap.get(ch)?.[0]) {
+    if (fallbackCharMap.get(ch) || vocabPinyinMap.get(normalizeVocabKey(ch))?.[0]) {
       coveredCount += 1;
     } else {
       missingChars.push(ch);
@@ -1320,22 +1831,20 @@ function buildContextualPinyinData(rawText, translation) {
   };
 }
 
-// Tạo dòng Pinyin liền mạch, sạch đẹp để người dùng dễ rê chuột & copy/paste
 function buildSelectablePinyinLine(lineText, knownPinyin, getPinyinForLine) {
   const clean = String(lineText || '').trim();
   if (!clean) return '';
-  const hanChars = Array.from(clean).filter(isHanChar);
+  const chars = Array.from(clean);
+  const hanChars = chars.filter(isHanChar);
   if (hanChars.length === 0) return '';
 
   const direct = knownPinyin ? splitPinyinSyllables(knownPinyin) : [];
-  const syls =
-    direct.length === hanChars.length ? direct : getPinyinForLine(clean, knownPinyin);
+  const syls = direct.length === hanChars.length ? direct : getPinyinForLine(clean, knownPinyin);
 
-  // Chèn lại dấu câu và khoảng cách hợp lý khi ghép dòng Pinyin
   let hIdx = 0;
   let out = '';
-  for (let i = 0; i < clean.length; i += 1) {
-    const ch = clean[i];
+  for (let i = 0; i < chars.length; i += 1) {
+    const ch = chars[i];
     if (isHanChar(ch)) {
       const py = syls[hIdx] || '';
       hIdx += 1;
@@ -1368,7 +1877,7 @@ function buildSelectablePinyinLine(lineText, knownPinyin, getPinyinForLine) {
 }
 
 // ============================================================================
-// 5. XỬ LÝ ẢNH (ĐỌC TỆP, NÉN NHANH, CẮT & CHỈNH SỬA ẢNH)
+// 5. XỬ LÝ ẢNH (ĐỌC TỆP, BẢO VỆ ĐỘ NÉT ẢNH DỌC, XOAY/LẬT TRƯỚC KHI CẮT)
 // ============================================================================
 
 function isImageFile(file) {
@@ -1397,18 +1906,20 @@ function loadHtmlImage(src) {
 
 function dataUrlToBase64Parts(dataUrl) {
   const m = String(dataUrl || '').match(/^data:([^;]+);base64,(.+)$/);
-  if (!m) {
-    throw new Error('Dữ liệu ảnh không hợp lệ (không tìm thấy Base64).');
-  }
+  if (!m) throw new Error('Dữ liệu ảnh không hợp lệ (không tìm thấy Base64).');
   return { mimeType: m[1], base64: m[2] };
 }
 
-// Nén ảnh tối ưu cho tốc độ OCR mà vẫn giữ sắc nét nét chữ Phồn thể
-async function compressImageForApi(dataUrl, maxDim = 1440, quality = 0.86) {
+// [Bản vá QA #4] Giữ nét chữ Phồn thể mảnh ở ảnh chụp màn hình dài & tránh nén JPEG 2 lần
+async function compressImageForApi(
+  dataUrl,
+  maxLongDim = 3072,
+  maxPixels = 3200000,
+  quality = 0.92
+) {
   try {
     const { mimeType, base64 } = dataUrlToBase64Parts(dataUrl);
-    // Bỏ qua vẽ lại canvas nếu ảnh đã là JPEG nhỏ
-    if (mimeType === 'image/jpeg' && base64.length < 360000) {
+    if (mimeType === 'image/png' && base64.length < 2900000) {
       return { mimeType, base64 };
     }
     const img = await loadHtmlImage(dataUrl);
@@ -1416,7 +1927,9 @@ async function compressImageForApi(dataUrl, maxDim = 1440, quality = 0.86) {
     const h = img.naturalHeight || img.height;
     if (!w || !h) return { mimeType, base64 };
 
-    const scale = Math.min(1, maxDim / Math.max(w, h));
+    const scaleByEdge = Math.min(1, maxLongDim / Math.max(w, h));
+    const scaleByArea = Math.min(1, Math.sqrt(maxPixels / (w * h)));
+    const scale = Math.min(scaleByEdge, scaleByArea);
     const targetW = Math.max(1, Math.round(w * scale));
     const targetH = Math.max(1, Math.round(h * scale));
 
@@ -1428,14 +1941,18 @@ async function compressImageForApi(dataUrl, maxDim = 1440, quality = 0.86) {
     ctx.fillRect(0, 0, targetW, targetH);
     ctx.drawImage(img, 0, 0, targetW, targetH);
 
-    const outUrl = canvas.toDataURL('image/jpeg', quality);
+    const outMime = w <= 1200 && h <= 2400 ? 'image/png' : 'image/jpeg';
+    const outUrl =
+      outMime === 'image/png'
+        ? canvas.toDataURL('image/png')
+        : canvas.toDataURL('image/jpeg', quality);
     return dataUrlToBase64Parts(outUrl);
   } catch {
     return dataUrlToBase64Parts(dataUrl);
   }
 }
 
-// Biến đổi ảnh: cắt (crop theo tỉ lệ 0..1), xoay, lật ngang, độ sáng, tương phản, đen trắng
+// [Bản vá QA #4] Xoay/lật/chỉnh bộ lọc RA CANVAS TRUNG GIAN TRƯỚC rồi mới CROP đúng tọa độ màn hình
 async function transformImageDataUrl(
   dataUrl,
   { rotate = 0, flipH = false, brightness = 100, contrast = 100, grayscale = false, crop = null } = {}
@@ -1444,37 +1961,47 @@ async function transformImageDataUrl(
   const srcW = img.naturalWidth || img.width;
   const srcH = img.naturalHeight || img.height;
 
-  // Bước 1: cắt trên ảnh gốc
+  const normRot = ((rotate % 360) + 360) % 360;
+  const swap = normRot === 90 || normRot === 270;
+  const rotW = swap ? srcH : srcW;
+  const rotH = swap ? srcW : srcH;
+
+  // Bước A: vẽ ảnh đã xoay + lật + chỉnh sáng/tương phản
+  const midCanvas = document.createElement('canvas');
+  midCanvas.width = rotW;
+  midCanvas.height = rotH;
+  const mctx = midCanvas.getContext('2d');
+  mctx.fillStyle = '#ffffff';
+  mctx.fillRect(0, 0, rotW, rotH);
+  mctx.filter = `brightness(${brightness}%) contrast(${contrast}%)${
+    grayscale ? ' grayscale(100%)' : ''
+  }`;
+  mctx.translate(rotW / 2, rotH / 2);
+  mctx.rotate((normRot * Math.PI) / 180);
+  if (flipH) mctx.scale(-1, 1);
+  mctx.drawImage(img, -srcW / 2, -srcH / 2);
+
+  // Bước B: cắt đúng tọa độ hiển thị trên ảnh đã xoay/lật
   const cx = crop ? clamp(crop.x, 0, 0.99) : 0;
   const cy = crop ? clamp(crop.y, 0, 0.99) : 0;
   const cw = crop ? clamp(crop.w, 0.01, 1 - cx) : 1;
   const ch = crop ? clamp(crop.h, 0.01, 1 - cy) : 1;
 
-  const sx = Math.round(cx * srcW);
-  const sy = Math.round(cy * srcH);
-  const sw = Math.max(1, Math.round(cw * srcW));
-  const sh = Math.max(1, Math.round(ch * srcH));
+  const sx = Math.round(cx * rotW);
+  const sy = Math.round(cy * rotH);
+  const sw = Math.max(1, Math.round(cw * rotW));
+  const sh = Math.max(1, Math.round(ch * rotH));
 
-  // Bước 2: xoay & áp bộ lọc
-  const normRot = ((rotate % 360) + 360) % 360;
-  const swap = normRot === 90 || normRot === 270;
-  const outW = swap ? sh : sw;
-  const outH = swap ? sw : sh;
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = sw;
+  outCanvas.height = sh;
+  const octx = outCanvas.getContext('2d');
+  octx.fillStyle = '#ffffff';
+  octx.fillRect(0, 0, sw, sh);
+  octx.drawImage(midCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
 
-  const canvas = document.createElement('canvas');
-  canvas.width = outW;
-  canvas.height = outH;
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, outW, outH);
-
-  ctx.filter = `brightness(${brightness}%) contrast(${contrast}%)${grayscale ? ' grayscale(100%)' : ''}`;
-  ctx.translate(outW / 2, outH / 2);
-  ctx.rotate((normRot * Math.PI) / 180);
-  if (flipH) ctx.scale(-1, 1);
-  ctx.drawImage(img, sx, sy, sw, sh, -sw / 2, -sh / 2, sw, sh);
-
-  return canvas.toDataURL('image/jpeg', 0.92);
+  // Giữ PNG không suy hao để OCR chữ Phồn thể mảnh nét
+  return outCanvas.toDataURL('image/png');
 }
 
 // ============================================================================
@@ -1565,7 +2092,9 @@ function buildBatchMarkdown(batch) {
     lines.push('');
     lines.push('### Văn bản Phồn thể gốc & Đối chiếu');
     lines.push('');
-    const segs = img.translation?.aligned_segments || [];
+    const segs = Array.isArray(img.translation?.aligned_segments)
+      ? img.translation.aligned_segments.filter(isPlainObject)
+      : [];
     if (segs.length > 0) {
       segs.forEach((seg) => {
         lines.push(`**${seg.traditional || ''}**`);
@@ -1584,11 +2113,11 @@ function buildBatchMarkdown(batch) {
     if (vocab.length > 0) {
       lines.push('### Từ & cụm từ đã tra');
       lines.push('');
-      lines.push('| Từ / Cụm từ | Pinyin | Hán-Việt | Từ loại | Nghĩa trong ngữ cảnh |');
-      lines.push('| --- | --- | --- | --- | --- |');
+      lines.push('| Từ / Cụm từ | Pinyin | Hán-Việt | Từ loại | Nghĩa trong ngữ cảnh | Ví dụ |');
+      lines.push('| --- | --- | --- | --- | --- | --- |');
       vocab.forEach((v) => {
         lines.push(
-          `| ${v.term} | ${v.pinyin} | ${v.han_viet} | ${v.pos} | ${v.meaning} |`
+          `| ${v.word || v.term} | ${v.pinyin} | ${v.han_viet} | ${v.type || v.pos} | ${v.meaning} | ${v.example || ''} |`
         );
       });
       lines.push('');
@@ -1616,120 +2145,480 @@ function triggerDownloadFile(content, filename, mime = 'text/plain;charset=utf-8
 }
 
 // ============================================================================
-// 8. TẦNG GỌI AI (CHỐNG LỖI 503, GỘP 1 LƯỢT SIÊU TỐC, CHUẨN BỐ CỤC & TỪ LY HỢP)
+// 8. STRUCTURED OUTPUTS (JSON SCHEMA) & TẦNG GỌI AI CHỐNG CẮT CỤT / ABORT
 // ============================================================================
 
 const geminiStrategyCache = new Map();
 let globalApiCooldownUntil = 0;
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function createUserAbortError() {
+  const err = new Error('Yêu cầu đã bị hủy.');
+  err.name = 'AbortError';
+  err.isUserAbort = true;
+  return err;
 }
+
+// [Bản vá QA #5] sleep có thể hủy ngay khi người dùng xóa ảnh
+function sleep(ms, signal = null) {
+  if (ms <= 0) return Promise.resolve();
+  if (signal?.aborted) return Promise.reject(createUserAbortError());
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(createUserAbortError());
+    };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+// [Bản vá QA #5] Gộp AbortSignal người dùng + timeout timer (không phụ thuộc AbortSignal.any)
+function mergeAbortSignals(externalSignal, timeoutMs) {
+  const controller = new AbortController();
+  let timedOut = false;
+  let externalAborted = false;
+
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  const onExternalAbort = () => {
+    externalAborted = true;
+    clearTimeout(timer);
+    controller.abort();
+  };
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      externalAborted = true;
+      clearTimeout(timer);
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  return {
+    signal: controller.signal,
+    wasTimeout: () => timedOut,
+    wasExternalAbort: () => externalAborted,
+    cleanup: () => {
+      clearTimeout(timer);
+      if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
+    },
+  };
+}
+
+function makeCacheBustToken(attempt = 1) {
+  return `r${attempt}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+// Schema chuẩn OpenAPI 3.0 cho Gemini Structured Outputs
+const SEGMENT_ITEM_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    traditional: {
+      type: 'STRING',
+      description: 'Nguyên văn 1 câu hoặc 1 phương án Tiếng Trung Phồn thể.',
+    },
+    pinyin: {
+      type: 'STRING',
+      description: 'Pinyin đầy đủ mọi chữ Hán, bắt buộc cách dấu cách giữa từng âm tiết.',
+    },
+    vietnamese: {
+      type: 'STRING',
+      description: 'Bản dịch Tiếng Việt ĐẦY ĐỦ 100% câu này, tuyệt đối không tóm tắt hay lược bỏ.',
+    },
+  },
+  required: ['traditional', 'pinyin', 'vietnamese'],
+};
+
+const VOCAB_ITEM_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    word: {
+      type: 'STRING',
+      description: 'Từ/cụm từ Phồn thể. Nếu là từ ly hợp hoặc cặp liên từ ghi dạng A……B.',
+    },
+    pinyin: {
+      type: 'STRING',
+      description: 'Pinyin có dấu thanh điệu, cách dấu cách giữa từng âm tiết (từ ly hợp ghi "a ... b").',
+    },
+    han_viet: {
+      type: 'STRING',
+      description: 'Âm Hán-Việt 100% bằng chữ Tiếng Việt (không chứa chữ Hán).',
+    },
+    type: {
+      type: 'STRING',
+      description: 'Từ loại 100% Tiếng Việt (VD: Danh từ, Động từ, Động từ ly hợp, Tính từ, Phó từ...).',
+    },
+    meaning: {
+      type: 'STRING',
+      description: 'Nghĩa Tiếng Việt chính xác theo ngữ cảnh.',
+    },
+    linked_parts: {
+      type: 'ARRAY',
+      items: { type: 'STRING' },
+      description: 'Mảng các mảnh rời nếu là từ ly hợp / cặp liên từ; nếu không phải để mảng rỗng [].',
+    },
+  },
+  required: ['word', 'pinyin', 'han_viet', 'type', 'meaning', 'linked_parts'],
+};
+
+const LAYOUT_BLOCK_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    ty: {
+      type: 'STRING',
+      enum: ['heading', 'paragraph', 'columns', 'table', 'kv_list', 'quiz_group'],
+    },
+    cols: { type: 'INTEGER' },
+    txt: { type: 'STRING' },
+    items: { type: 'ARRAY', items: { type: 'STRING' } },
+    rows: {
+      type: 'ARRAY',
+      items: { type: 'ARRAY', items: { type: 'STRING' } },
+    },
+    kv: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          k: { type: 'STRING' },
+          v: { type: 'STRING' },
+        },
+        required: ['k', 'v'],
+      },
+    },
+    qs: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          lb: { type: 'STRING' },
+          stem: { type: 'STRING' },
+          opts: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                lb: { type: 'STRING' },
+                txt: { type: 'STRING' },
+              },
+              required: ['lb', 'txt'],
+            },
+          },
+        },
+        required: ['lb', 'stem', 'opts'],
+      },
+    },
+  },
+  required: ['ty'],
+};
+
+const COMBINED_RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    raw: {
+      type: 'STRING',
+      description: 'Toàn bộ văn bản Phồn thể trích xuất từ ảnh, giữ nguyên bố cục xuống dòng.',
+    },
+    layout_blocks: {
+      type: 'ARRAY',
+      items: LAYOUT_BLOCK_SCHEMA,
+    },
+    aligned_segments: {
+      type: 'ARRAY',
+      items: SEGMENT_ITEM_SCHEMA,
+      description: 'Mảng dịch đối chiếu ĐẦY ĐỦ 100% từng câu/phương án, tuyệt đối không sót bất kỳ câu nào.',
+    },
+    vocabulary_breakdown: {
+      type: 'ARRAY',
+      items: VOCAB_ITEM_SCHEMA,
+      description: 'Danh sách đầy đủ tất cả từ và cụm từ có nghĩa từ dòng đầu đến dòng cuối.',
+    },
+  },
+  required: ['raw', 'aligned_segments', 'vocabulary_breakdown'],
+};
+
+const TRANSLATE_RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    aligned_segments: {
+      type: 'ARRAY',
+      items: SEGMENT_ITEM_SCHEMA,
+    },
+    vocabulary_breakdown: {
+      type: 'ARRAY',
+      items: VOCAB_ITEM_SCHEMA,
+    },
+  },
+  required: ['aligned_segments', 'vocabulary_breakdown'],
+};
+
+const COMPLETION_SEGMENTS_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    aligned_segments: {
+      type: 'ARRAY',
+      items: SEGMENT_ITEM_SCHEMA,
+    },
+  },
+  required: ['aligned_segments'],
+};
+
+const OCR_ONLY_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    raw: {
+      type: 'STRING',
+      description: 'Toàn bộ chữ Phồn thể trích xuất từ ảnh, giữ đúng xuống dòng và ký hiệu.',
+    },
+  },
+  required: ['raw'],
+};
+
+const VOCAB_LIST_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    vocabulary_breakdown: {
+      type: 'ARRAY',
+      items: VOCAB_ITEM_SCHEMA,
+    },
+  },
+  required: ['vocabulary_breakdown'],
+};
+
+const QUICK_WORD_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    entry: VOCAB_ITEM_SCHEMA,
+  },
+  required: ['entry'],
+};
+
+const PINYIN_MAP_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    entries: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          char: { type: 'STRING' },
+          pinyin: { type: 'STRING' },
+        },
+        required: ['char', 'pinyin'],
+      },
+    },
+  },
+  required: ['entries'],
+};
+
+const FIX_VI_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    items: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          word: { type: 'STRING' },
+          han_viet: { type: 'STRING' },
+          type: { type: 'STRING' },
+        },
+        required: ['word', 'han_viet', 'type'],
+      },
+    },
+  },
+  required: ['items'],
+};
 
 function buildFriendlyApiError(status, message = '') {
   const msg = String(message || '').trim();
   if (status === 400) return `Yêu cầu không hợp lệ (400). ${msg || 'Vui lòng kiểm tra model hoặc ảnh.'}`;
-  if (status === 401 || status === 403)
+  if (status === 401 || status === 403) {
     return 'API Key không hợp lệ hoặc không có quyền truy cập (401/403). Vui lòng kiểm tra trong Cài đặt AI.';
-  if (status === 404)
+  }
+  if (status === 404) {
     return `Không tìm thấy model AI (404). ${msg || 'Hãy chọn lại model trong Cài đặt AI.'}`;
+  }
   if (status === 429) return 'Vượt giới hạn tốc độ / quota API (429). Vui lòng thử lại sau giây lát.';
-  if (status === 503 || status === 500 || status === 502 || status === 504)
+  if (status === 503 || status === 500 || status === 502 || status === 504) {
     return `Máy chủ AI đang bận (${status}). Vui lòng thử lại sau giây lát.`;
+  }
   return msg || `Lỗi kết nối AI (HTTP ${status || 'network'}).`;
 }
 
-// Bộ phân tích JSON chịu lỗi khi AI lỡ bọc ```json hoặc thiếu ngoặc cuối
-function safeParseAiJson(rawText) {
+// [Bản vá QA #6] State-machine chỉ sửa dấu phẩy thừa NGOÀI chuỗi và escape ký tự điều khiển TRONG chuỗi
+function repairJsonString(input) {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    if (inString) {
+      if (escaped) {
+        out += ch;
+        escaped = false;
+        continue;
+      }
+      if (ch === '\\') {
+        out += ch;
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') {
+        out += ch;
+        inString = false;
+        continue;
+      }
+      if (ch === '\n') out += '\\n';
+      else if (ch === '\r') out += '\\r';
+      else if (ch === '\t') out += '\\t';
+      else if (ch.charCodeAt(0) < 0x20) out += ' ';
+      else out += ch;
+    } else {
+      if (ch === '"') {
+        inString = true;
+        out += ch;
+      } else if (ch === ',') {
+        let j = i + 1;
+        while (j < input.length && /\s/.test(input[j])) j += 1;
+        if (input[j] === '}' || input[j] === ']') continue;
+        out += ch;
+      } else {
+        out += ch;
+      }
+    }
+  }
+  return out;
+}
+
+// [Bản vá QA #6] Kiểm tra kết quả parse JSON luôn là plain object trước khi sử dụng
+function safeParseAiJson(rawText, { finishReason = '' } = {}) {
   let s = String(rawText || '').trim();
   if (!s) throw new Error('AI trả về nội dung rỗng.');
   s = s.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
 
+  const tryParse = (txt) => {
+    const parsed = JSON.parse(txt);
+    if (!isPlainObject(parsed)) {
+      throw new Error('JSON phản hồi không phải object chuẩn.');
+    }
+    return parsed;
+  };
+
   try {
-    return JSON.parse(s);
-  } catch {
-    // Thử cắt từ dấu "{" đầu đến "}" cuối
+    return tryParse(s);
+  } catch (err) {
     const first = s.indexOf('{');
     const last = s.lastIndexOf('}');
     if (first !== -1 && last > first) {
       const sliced = s.slice(first, last + 1);
       try {
-        return JSON.parse(sliced);
+        return tryParse(sliced);
       } catch {
-        // Sửa dấu phẩy thừa trước "]" hoặc "}"
-        const fixed = sliced.replace(/,\s*([}\]])/g, '$1');
-        return JSON.parse(fixed);
+        // Thử sửa lỗi định dạng an toàn bằng state-machine
+      }
+      try {
+        return tryParse(repairJsonString(sliced));
+      } catch {
+        // Rơi xuống báo lỗi chi tiết bên dưới
       }
     }
-    throw new Error('Không thể phân tích dữ liệu JSON từ phản hồi AI.');
+    if (finishReason === 'MAX_TOKENS' || finishReason === 'length') {
+      const truncErr = new Error('Phản hồi JSON bị cắt cụt do chạm giới hạn token đầu ra (MAX_TOKENS).');
+      truncErr.code = 'MAX_TOKENS';
+      truncErr.finishReason = finishReason;
+      truncErr.rawPartial = s;
+      throw truncErr;
+    }
+    throw new Error(`Không thể phân tích JSON hợp lệ từ AI (${err?.message || 'parse error'}).`);
   }
 }
 
-// Prompt gộp 1 lượt: OCR chuẩn xác + bố cục giống ảnh + Pinyin từng chữ + dịch so le + từ vựng đầy đủ & liên kết ly hợp
-function buildCombinedSystemPrompt(isSequential = false) {
+function trySalvageRawFromPartialJson(partialStr) {
+  const m = String(partialStr || '').match(/"raw"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+  if (!m) return '';
+  try {
+    return JSON.parse(`"${m[1]}"`);
+  } catch {
+    return '';
+  }
+}
+
+function buildCombinedSystemPrompt(isSequential = false, forceRefresh = false) {
   return `Bạn là chuyên gia OCR & Dịch thuật Tiếng Trung Phồn thể (繁體中文 -> Tiếng Việt).
-Nhiệm vụ: Đọc chính xác 100% văn bản trong ảnh, giữ nguyên bố cục gốc, tạo Pinyin từng âm tiết, dịch Tiếng Việt so le từng câu và phân tích TẤT CẢ từ/cụm từ có nghĩa.
+Nhiệm vụ bắt buộc: Đọc chính xác 100% văn bản trong ảnh, giữ nguyên bố cục, tạo Pinyin từng âm tiết, dịch Tiếng Việt ĐẦY ĐỦ 100% từng câu/đoạn/phương án, và phân tích ĐẦY ĐỦ từ/cụm từ từ đầu ảnh tới cuối ảnh.
 
-QUY TẮC OCR & BỐ CỤC (CỰC KỲ QUAN TRỌNG):
-1. CHỈ xuất chữ Phồn thể (繁體中文). Chú ý phân biệt các chữ dễ nhầm: 已/己/巳, 未/末, 土/士, 問/間, 晴/睛, 候/侯, 買/賣, 種/重.
+=== QUY TẮC BẮT BUỘC #1: OCR & BỐ CỤC ===
+1. CHỈ xuất chữ Phồn thể (繁體中文). Chú ý phân biệt: 已/己/巳, 未/末, 土/士, 問/間, 晴/睛, 候/侯, 買/賣, 種/重.
 2. CẨN THẬN ký hiệu phương án tròn nền xám: TUYỆT ĐỐI không đọc nhầm Ⓓ thành Ⓔ!
-3. Nếu ảnh là đề trắc nghiệm 2 cột (vd: 1.|2., 3.|4., 5.), đọc TRỌN từng câu hỏi (từ trái sang phải theo hàng câu hỏi hoặc hết cột), mỗi phương án Ⓐ Ⓑ Ⓒ Ⓓ xuống dòng riêng (\\n), giữa các câu cách dòng trống (\\n\\n).
-4. Nếu ảnh có bảng biểu, dùng cú pháp Markdown "| cột 1 | cột 2 |".
-5. Tạo mảng "lb" (layout_blocks) phản ánh bố cục thị giác của ảnh:
-   - {"ty":"heading","txt":"..."} cho tiêu đề
-   - {"ty":"quiz_group","cols":2,"qs":[{"lb":"1.","stem":"","opts":[{"lb":"Ⓐ","txt":"..."}]}]} cho đề trắc nghiệm (cols=1/2/3 giống ảnh)
-   - {"ty":"columns","cols":2,"items":["cột 1","cột 2"]} cho văn bản chia 2/3 cột
-   - {"ty":"table","rows":[["h1","h2"],["d1","d2"]]} cho bảng
-   - {"ty":"kv_list","items":[{"k":"時間","v":"..."}]} cho cặp nhãn-giá trị
-   - {"ty":"paragraph","txt":"..."} cho đoạn văn${isSequential ? '\nLưu ý: Ảnh này là trang liên tiếp của cùng 1 tài liệu, giữ đồng nhất thuật ngữ.' : ''}
+3. Với đề trắc nghiệm nhiều cột (1.|2., 3.|4. hoặc 19.|20.|21.), đọc TRỌN từng câu hỏi và các phương án Ⓐ Ⓑ Ⓒ Ⓓ; mỗi phương án xuống dòng riêng (\\n), giữa các câu cách 1 dòng trống (\\n\\n).
+4. Bảng biểu dùng cú pháp Markdown "| cột 1 | cột 2 |".
+5. Nếu tạo mảng "layout_blocks", dùng các "ty": heading, paragraph, columns (cols, items[]), table (rows[][]), kv_list (kv:[{k,v}]), quiz_group (cols, qs:[{lb,stem,opts:[{lb,txt}]}]).${isSequential ? '\nLưu ý: Đây là trang liên tiếp của cùng tài liệu, hãy giữ thuật ngữ đồng nhất.' : ''}
 
-QUY TẮC PINYIN & DỊCH SO LE:
-6. Mảng "s" (aligned_segments): TÁCH RIÊNG TỪNG CÂU (theo 。？！；) và TỪNG PHƯƠNG ÁN (Ⓐ, Ⓑ, Ⓒ, Ⓓ), TUYỆT ĐỐI không gộp cả đoạn văn dài vào 1 phần tử.
-   - "t": câu/phương án Tiếng Trung Phồn thể
-   - "p": Pinyin ĐỦ MỌI chữ Hán, BẮT BUỘC CÁCH DẤU CÁCH GIỮA TỪNG ÂM TIẾT (VD đúng: "Tái wān xià tiān"; SAI: "Táiwān xiàtiān").
-   - "v": dịch Tiếng Việt tự nhiên, chuẩn ngữ cảnh (bỏ nhãn thừa "1.", "Ⓐ" nếu chỉ là số câu).
+=== QUY TẮC BẮT BUỘC #2: CHỐNG DỊCH THIẾU / CẮT CỤT ===
+6. TRONG MẢNG "aligned_segments":
+   - PHẢI dịch ĐẦY ĐỦ 100% MỌI CÂU, MỌI LƯỢT THOẠI (女：, 男：, Question：), MỌI TIÊU ĐỀ VÀ MỌI PHƯƠNG ÁN (Ⓐ–Ⓕ) đã trích xuất trong "raw".
+   - TUYỆT ĐỐI KHÔNG TÓM TẮT, KHÔNG LƯỢC BỎ, KHÔNG CHỈ DỊCH CÂU ĐẦU RỒI DỪNG LẠI.
+   - TÁCH RIÊNG TỪNG CÂU theo dấu kết thúc câu (。？！；) — nếu 1 đề dẫn có 4 câu thì "aligned_segments" PHẢI có đủ 4 phần tử tương ứng theo đúng thứ tự.
+   - "pinyin": đủ mọi chữ Hán, BẮT BUỘC cách dấu cách giữa từng âm tiết (VD đúng: "Tái wān xià tiān").
+   - "vietnamese": dịch tự nhiên, đầy đủ trọn vẹn nội dung của câu đó.
 
-QUY TẮC TỪ VỰNG & TỪ LY HỢP:
-7. Mảng "w" (vocabulary_breakdown):
-   - Liệt kê ĐẦY ĐỦ tất cả từ/cụm từ có nghĩa xuất hiện trong ảnh (kể cả hư từ, trợ từ, lượng từ, động từ ly hợp, cặp liên từ) theo đúng thứ tự đọc.
-   - TUYỆT ĐỐI KHÔNG liệt kê dấu câu (， , 。 ？ ！ ： ； 「 」), ký hiệu đáp án (Ⓐ–Ⓕ, A, B, C, D) hoặc số thứ tự đánh câu (1., 2., (1)).
-   - "t": từ/cụm từ Phồn thể. Nếu là TỪ LY HỢP (VD: 放……假, 上……班, 唱……歌, 見……面, 洗……澡, 睡……覺, 種……菜) hoặc CẶP LIÊN TỪ (VD: 因為……所以, 一……就, 雖然……但是), PHẢI ghi dạng "放……假" kèm mảng "lp":["放","假"].
-   - "p": Pinyin tách dấu cách từng âm tiết (với từ ly hợp ghi "fàng ... jià").
-   - "h": ÂM HÁN-VIỆT BẰNG CHỮ TIẾNG VIỆT (VD ĐÚNG: "Đa ma", "Phóng giả", "Hoàn bảo"; TUYỆT ĐỐI KHÔNG lặp lại chữ Hán kiểu "多麼"!).
-   - "l": TỪ LOẠI 100% TIẾNG VIỆT (VD: Danh từ, Động từ, Động từ ly hợp, Tính từ, Phó từ, Lượng từ, Đại từ, Giới từ, Liên từ, Trợ từ, Cặp từ liên kết; TUYỆT ĐỐI KHÔNG viết 副/動/名/形/量!).
-   - "m": nghĩa Tiếng Việt ngắn gọn đúng ngữ cảnh (KHÔNG thêm ghi chú dài dòng).
-
-Chỉ trả về JSON hợp lệ đúng cấu trúc:
-{"raw":"văn bản Phồn thể đầy đủ có \\n giữ bố cục","lb":[...],"s":[{"t":"...","p":"...","v":"..."}],"w":[{"t":"...","p":"...","h":"...","l":"...","m":"...","lp":["..."]}]}`;
+=== QUY TẮC BẮT BUỘC #3: TỪ VỰNG POPUP ĐẦY ĐỦ (KHÔNG ĐƯỢC BỎ SÓT) ===
+7. TRONG MẢNG "vocabulary_breakdown":
+   - PHẢI bao phủ TẤT CẢ từ/cụm từ có nghĩa xuất hiện từ dòng đầu tiên đến dòng cuối cùng của ảnh, KỂ CẢ TOÀN BỘ các từ trong phương án trắc nghiệm (VD: 19. Ⓐ 文具, Ⓑ 工具, Ⓒ 家具, Ⓓ 餐具... đều PHẢI có mặt đầy đủ).
+   - Bỏ qua dấu câu, số thứ tự đánh câu (1., 2.) và nhãn đáp án (Ⓐ–Ⓕ, A–D).
+   - "word": từ Phồn thể (từ ly hợp/cặp liên từ ghi dạng "放……假" kèm "linked_parts":["放","假"]; nếu không phải từ ly hợp thì "linked_parts":[]).
+   - "pinyin": tách dấu cách từng âm tiết.
+   - "han_viet": ÂM HÁN-VIỆT 100% CHỮ TIẾNG VIỆT (VD: "Hoàn bảo", "Đa ma"; TUYỆT ĐỐI không lặp chữ Hán).
+   - "type": TỪ LOẠI 100% TIẾNG VIỆT (VD: Danh từ, Động từ, Động từ ly hợp, Tính từ, Phó từ, Lượng từ, Đại từ, Giới từ, Liên từ, Trợ từ, Cặp từ liên kết; TUYỆT ĐỐI không viết 副/動/名/形/量).
+   - "meaning": nghĩa Tiếng Việt ngắn gọn chính xác theo ngữ cảnh.${forceRefresh ? '\n\nLƯU Ý QUÉT LẠI MỚI: Người dùng yêu cầu QUÉT VÀ DỊCH LẠI hoàn toàn từ ảnh gốc. Hãy đọc kỹ từng góc ảnh và dịch lại độc lập, không rút gọn.' : ''}`;
 }
 
 const SYSTEM_PROMPT_OCR_ONLY = `Bạn là chuyên gia OCR Tiếng Trung Phồn thể (繁體中文).
-Đọc chính xác 100% chữ Phồn thể trong ảnh, giữ đúng bố cục xuống dòng, bảng biểu ("|"), mỗi câu hỏi và đáp án (Ⓐ Ⓑ Ⓒ Ⓓ) tách dòng riêng, chú ý KHÔNG nhầm Ⓓ thành Ⓔ, phân biệt 已/己/巳, 未/末, 土/士, 問/間, 買/賣, 種/重.
-Chỉ trả về JSON: {"raw":"văn bản đầy đủ giữ xuống dòng"}`;
+Đọc chính xác 100% chữ Phồn thể từ dòng đầu đến dòng cuối ảnh, giữ đúng bố cục xuống dòng, bảng biểu ("|"), mỗi câu hỏi và đáp án (Ⓐ Ⓑ Ⓒ Ⓓ) tách dòng riêng, chú ý KHÔNG nhầm Ⓓ thành Ⓔ, phân biệt 已/己/巳, 未/末, 土/士, 問/間, 買/賣, 種/重.`;
 
 const SYSTEM_PROMPT_TRANSLATE = `Bạn là chuyên gia dịch thuật Tiếng Trung Phồn thể -> Tiếng Việt.
-Dựa vào văn bản Phồn thể người dùng gửi, tạo Pinyin từng âm tiết, dịch Tiếng Việt so le từng câu, và liệt kê ĐẦY ĐỦ tất cả từ/cụm từ có nghĩa (kèm liên kết từ ly hợp dạng "放……假" với "lp":["放","假"] và cặp liên từ "因為……所以").
-Quy tắc:
-- "s": tách riêng từng câu (theo 。？！；) và từng phương án (Ⓐ–Ⓓ). "p" cách dấu cách từng âm tiết.
-- "w": KHÔNG liệt kê dấu câu, A/B/C/D, Ⓐ–Ⓕ, số thứ tự. "h" (Hán-Việt) và "l" (Từ loại) phải 100% Tiếng Việt (không chữ Hán).
-Chỉ trả về JSON: {"s":[{"t":"...","p":"...","v":"..."}],"w":[{"t":"...","p":"...","h":"...","l":"...","m":"...","lp":["..."]}]}`;
+YÊU CẦU NGHIÊM NGẶT:
+1. Dịch ĐẦY ĐỦ 100% từng câu/lượt thoại/tiêu đề/phương án (Ⓐ–Ⓕ) trong văn bản đầu vào vào mảng "aligned_segments". TUYỆT ĐỐI không tóm tắt, không lược bỏ bất kỳ câu nào.
+2. Tách riêng từng câu theo 。？！；. Trường "pinyin" phải đủ mọi chữ Hán và cách dấu cách giữa từng âm tiết.
+3. Liệt kê ĐẦY ĐỦ tất cả từ/cụm từ có nghĩa từ đầu đến cuối vào "vocabulary_breakdown" với đầy đủ: word, pinyin, han_viet (100% tiếng Việt), type (100% tiếng Việt), meaning, linked_parts.`;
 
-const SYSTEM_PROMPT_MISSING_VOCAB = `Phân tích các chữ/từ Phồn thể CÒN THIẾU trong danh sách từ vựng của văn bản sau.
-Bỏ qua dấu câu, số thứ tự và ký hiệu đáp án. "h" (Hán-Việt) và "l" (Từ loại) BẮT BUỘC 100% bằng Tiếng Việt. Nếu là từ ly hợp/cặp liên kết thì ghi "t":"A……B","lp":["A","B"].
-Chỉ trả về JSON: {"w":[{"t":"...","p":"...","h":"...","l":"...","m":"...","lp":["..."]}]}`;
+const SYSTEM_PROMPT_COMPLETE_MISSING = `Bạn là chuyên gia dịch thuật Tiếng Trung Phồn thể -> Tiếng Việt.
+Dưới đây là các câu/đoạn tiếng Trung bị THIẾU bản dịch ở lượt trước.
+Hãy dịch ĐẦY ĐỦ 100% TẤT CẢ các câu trong danh sách cần dịch bù, giữ nguyên "traditional" giống chính xác từng câu được yêu cầu, cung cấp "pinyin" đủ âm tiết cách dấu cách và "vietnamese" tự nhiên, đầy đủ, tuyệt đối không tóm tắt.`;
 
-const SYSTEM_PROMPT_MISSING_PINYIN = `Cung cấp Pinyin đúng ngữ cảnh (dạng có dấu thanh điệu chuẩn) cho các chữ Phồn thể đang thiếu Pinyin trong văn bản sau.
-Chỉ trả về JSON: {"map":{"字":"zì"}}`;
+const SYSTEM_PROMPT_MISSING_VOCAB = `Phân tích đầy đủ các chữ/từ Phồn thể CÒN THIẾU trong bảng từ vựng của văn bản.
+Bỏ qua dấu câu, số thứ tự và ký hiệu đáp án. Mọi mục PHẢI có đủ: word, pinyin, han_viet (100% tiếng Việt), type (100% tiếng Việt), meaning, linked_parts.`;
 
-const SYSTEM_PROMPT_FIX_VOCAB_VI = `Chuẩn hóa lại trường Hán-Việt ("h") và Từ loại ("l") sang 100% TIẾNG VIỆT (TUYỆT ĐỐI không còn ký tự Hán trong "h" hoặc "l"; không dùng viết tắt 副/動/名/形/量).
-Ví dụ: 多麼 -> h:"Đa ma", l:"Phó từ"; 環保 -> h:"Hoàn bảo", l:"Danh từ".
-Chỉ trả về JSON: {"items":[{"t":"từ gốc giữ nguyên","h":"Hán-Việt tiếng Việt","l":"Từ loại tiếng Việt"}]}`;
+const SYSTEM_PROMPT_QUICK_WORD = `Bạn là từ điển Tiếng Trung Phồn thể - Việt chuyên sâu.
+Hãy phân tích CHÍNH XÁC 1 từ/cụm từ tiếng Trung Phồn thể được hỏi trong ngữ cảnh câu đi kèm.
+BẮT BUỘC điền đầy đủ mọi trường:
+- word: giữ đúng từ/cụm từ Phồn thể (nếu là từ ly hợp ghi A……B)
+- pinyin: chuẩn thanh điệu, cách dấu cách từng âm tiết
+- han_viet: âm Hán-Việt 100% bằng chữ Tiếng Việt (không chứa chữ Hán)
+- type: từ loại 100% Tiếng Việt
+- meaning: giải nghĩa rõ ràng, chuẩn ngữ cảnh (kể cả nghĩa gốc nếu có)
+- linked_parts: mảng các mảnh tách nếu là từ ly hợp/cặp liên từ, ngược lại để []`;
+
+const SYSTEM_PROMPT_MISSING_PINYIN = `Cung cấp Pinyin chuẩn có dấu thanh điệu (đúng ngữ cảnh văn bản) cho các chữ Phồn thể đang thiếu Pinyin.
+Trả về mảng "entries" gồm { "char": "字", "pinyin": "zì" }.`;
+
+const SYSTEM_PROMPT_FIX_VOCAB_VI = `Chuẩn hóa trường Hán-Việt ("han_viet") và Từ loại ("type") sang 100% TIẾNG VIỆT (TUYỆT ĐỐI không sót chữ Hán, không dùng viết tắt 副/動/名/形/量). Giữ nguyên "word".`;
 
 function normalizeAiLayoutBlocks(rawBlocks) {
   if (!Array.isArray(rawBlocks)) return [];
   const out = [];
   for (const b of rawBlocks) {
-    if (!b || typeof b !== 'object') continue;
+    if (!isPlainObject(b)) continue;
     const ty = String(b.ty || b.type || '').trim();
     if (ty === 'heading' && (b.txt || b.text)) {
       out.push({ type: 'heading', text: String(b.txt || b.text).trim() });
@@ -1739,34 +2628,40 @@ function normalizeAiLayoutBlocks(rawBlocks) {
       out.push({
         type: 'columns',
         columns: clamp(parseInt(b.cols || b.columns || b.items.length, 10) || 2, 2, 4),
-        items: b.items.map((x) => String(x || '').trim()).filter(Boolean),
+        items: b.items.map((x) => String(x ?? '').trim()).filter(Boolean),
       });
     } else if (ty === 'table' && Array.isArray(b.rows) && b.rows.length > 0) {
       out.push({
         type: 'table',
-        rows: b.rows.map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? '').trim()) : [])),
+        rows: b.rows
+          .filter(Array.isArray)
+          .map((r) => r.map((c) => String(c ?? '').trim())),
       });
-    } else if (ty === 'kv_list' && Array.isArray(b.items) && b.items.length > 0) {
-      out.push({
-        type: 'kv_list',
-        items: b.items
-          .map((it) => ({
-            key: String(it.k || it.key || '').trim(),
-            value: String(it.v || it.value || '').trim(),
-          }))
-          .filter((it) => it.key || it.value),
-      });
+    } else if (ty === 'kv_list') {
+      const src = Array.isArray(b.kv) ? b.kv : Array.isArray(b.items) ? b.items : [];
+      const items = src
+        .filter(isPlainObject)
+        .map((it) => ({
+          key: String(it.k || it.key || '').trim(),
+          value: String(it.v || it.value || '').trim(),
+        }))
+        .filter((it) => it.key || it.value);
+      if (items.length > 0) out.push({ type: 'kv_list', items });
     } else if (ty === 'quiz_group' && Array.isArray(b.qs || b.questions)) {
-      const qs = (b.qs || b.questions).map((q) => ({
-        label: String(q.lb || q.label || '').trim(),
-        stem: String(q.stem || '').trim(),
-        options: Array.isArray(q.opts || q.options)
-          ? (q.opts || q.options).map((o) => ({
-              label: normalizeCircledChars(String(o.lb || o.label || '').trim()),
-              rest: String(o.txt || o.text || o.rest || '').trim(),
-            }))
-          : [],
-      }));
+      const qs = (b.qs || b.questions)
+        .filter(isPlainObject)
+        .map((q) => ({
+          label: String(q.lb || q.label || '').trim(),
+          stem: String(q.stem || '').trim(),
+          options: Array.isArray(q.opts || q.options)
+            ? (q.opts || q.options)
+                .filter(isPlainObject)
+                .map((o) => ({
+                  label: normalizeCircledChars(String(o.lb || o.label || '').trim()),
+                  rest: String(o.txt || o.text || o.rest || '').trim(),
+                }))
+            : [],
+        }));
       if (qs.length > 0) {
         out.push({
           type: 'quiz_group',
@@ -1779,24 +2674,26 @@ function normalizeAiLayoutBlocks(rawBlocks) {
   return out;
 }
 
-function normalizeTranslationPayload(parsed) {
-  const segRaw = parsed.s || parsed.aligned_segments || [];
+// [Bản vá QA #6] Lọc phần tử null / không phải object ở mọi mảng dữ liệu từ AI
+function normalizeTranslationPayload(parsed, finishReason = '') {
+  const safeParsed = isPlainObject(parsed) ? parsed : {};
+  const segRaw = safeParsed.aligned_segments || safeParsed.s || [];
   const aligned_segments = Array.isArray(segRaw)
     ? segRaw
+        .filter(isPlainObject)
         .map((seg) => ({
-          traditional: normalizeCircledChars(String(seg.t ?? seg.traditional ?? '').trim()),
-          pinyin: String(seg.p ?? seg.pinyin ?? '').trim(),
-          vietnamese: String(seg.v ?? seg.vietnamese ?? '').trim(),
+          traditional: normalizeCircledChars(String(seg.traditional ?? seg.t ?? '').trim()),
+          pinyin: String(seg.pinyin ?? seg.p ?? '').trim(),
+          vietnamese: String(seg.vietnamese ?? seg.v ?? '').trim(),
         }))
         .filter((seg) => seg.traditional || seg.vietnamese)
     : [];
 
-  const vocabRaw = parsed.w || parsed.vocabulary_breakdown || [];
+  const vocabRaw = safeParsed.vocabulary_breakdown || safeParsed.w || [];
   const vocabulary_breakdown = normalizeVocabList(vocabRaw);
+  const layout_blocks = normalizeAiLayoutBlocks(safeParsed.layout_blocks || safeParsed.lb || []);
 
-  const layout_blocks = normalizeAiLayoutBlocks(parsed.lb || parsed.layout_blocks || []);
-
-  let rawText = String(parsed.raw || parsed.rawText || '').trim();
+  let rawText = String(safeParsed.raw || safeParsed.rawText || '').trim();
   if (rawText) {
     rawText = formatQuizLines(rawText);
   } else if (aligned_segments.length > 0) {
@@ -1805,6 +2702,9 @@ function normalizeTranslationPayload(parsed) {
 
   return {
     rawText,
+    finishReason,
+    truncated: finishReason === 'MAX_TOKENS' || finishReason === 'length',
+    vocabTruncated: false,
     translation: {
       aligned_segments,
       vocabulary_breakdown,
@@ -1814,17 +2714,43 @@ function normalizeTranslationPayload(parsed) {
   };
 }
 
-// Gọi Gemini REST API với cache chiến lược tránh lỗi 400 + backoff chống lỗi 503/429 + fallback model
+// Xác định thinkingConfig hợp lệ cho từng dòng model (TUYỆT ĐỐI không gửi thinkingBudget: 0 cho 2.5-pro!)
+function buildThinkingConfig(activeModel, { preferFast = false, retryBoost = false } = {}) {
+  const id = String(activeModel || '').toLowerCase();
+  if (id.includes('2.5-pro')) {
+    return null;
+  }
+  if (id.includes('2.5-flash')) {
+    if (preferFast && !retryBoost) return { thinkingBudget: 0 };
+    return null;
+  }
+  if (id.includes('3.5-flash-lite')) {
+    return { thinkingLevel: retryBoost ? 'medium' : preferFast ? 'minimal' : 'low' };
+  }
+  if (id.includes('gemini-3')) {
+    return { thinkingLevel: retryBoost ? 'low' : 'minimal' };
+  }
+  return null;
+}
+
+// Gọi Gemini REST API có Structured Outputs, AbortSignal thật & kiểm tra MAX_TOKENS
 async function callGeminiJson({
   apiKey,
   model,
   systemPrompt,
   userText,
   imagePart = null,
-  maxOutputTokens = 16384,
+  responseSchema = null,
+  maxOutputTokens = GEMINI_MAX_OUTPUT_TOKENS,
+  temperature = 0.25,
+  preferFast = false,
+  retryBoost = false,
+  bypassStrategyCache = false,
   onStatus = null,
   allowFallback = true,
+  signal = null,
 }) {
+  if (signal?.aborted) throw createUserAbortError();
   const cleanKey = String(apiKey || '').trim();
   if (!cleanKey) throw new Error('Chưa nhập API Key. Vui lòng mở "Cài đặt AI" để dán khóa Gemini.');
 
@@ -1846,13 +2772,25 @@ async function callGeminiJson({
   let lastErr = null;
 
   for (let mIdx = 0; mIdx < modelChain.length; mIdx += 1) {
+    if (signal?.aborted) throw createUserAbortError();
     const activeModel = modelChain[mIdx];
+    if (bypassStrategyCache) {
+      geminiStrategyCache.delete(activeModel);
+    }
+
     const strategies = [
-      { id: 'json_no_think', useJsonMime: true, useThinkingZero: true },
-      { id: 'json_default', useJsonMime: true, useThinkingZero: false },
-      { id: 'plain', useJsonMime: false, useThinkingZero: false },
+      ...(responseSchema
+        ? [
+            { id: 'schema_think', useSchema: true, useJsonMime: true, useThinking: true },
+            { id: 'schema_default', useSchema: true, useJsonMime: true, useThinking: false },
+          ]
+        : []),
+      { id: 'json_think', useSchema: false, useJsonMime: true, useThinking: true },
+      { id: 'json_default', useSchema: false, useJsonMime: true, useThinking: false },
+      { id: 'plain', useSchema: false, useJsonMime: false, useThinking: false },
     ];
-    const cachedId = geminiStrategyCache.get(activeModel);
+
+    const cachedId = bypassStrategyCache ? null : geminiStrategyCache.get(activeModel);
     const orderedStrategies = cachedId
       ? [
           strategies.find((st) => st.id === cachedId),
@@ -1864,11 +2802,12 @@ async function callGeminiJson({
     let shouldSwitchModel = false;
 
     for (let attempt = 0; attempt < maxRetriesPerModel; attempt += 1) {
-      // Giãn nhịp chung nếu vừa dính 503/429
+      if (signal?.aborted) throw createUserAbortError();
+
       const waitCooldown = globalApiCooldownUntil - Date.now();
       if (waitCooldown > 0) {
         onStatus?.(`Đang chờ máy chủ rảnh (${Math.ceil(waitCooldown / 1000)}s)...`);
-        await sleep(waitCooldown);
+        await sleep(waitCooldown, signal);
       }
 
       if (mIdx > 0 && attempt === 0) {
@@ -1876,24 +2815,40 @@ async function callGeminiJson({
       } else if (attempt > 0) {
         const delay = Math.min(8000, 1100 * Math.pow(1.9, attempt) + Math.random() * 600);
         onStatus?.(`Máy chủ đang bận, tự thử lại lần ${attempt + 1}...`);
-        await sleep(delay);
+        await sleep(delay, signal);
       }
 
+      let tokenLadderIdx = Math.max(
+        0,
+        TOKEN_DOWNGRADE_LADDER.findIndex((v) => v <= maxOutputTokens)
+      );
+      let activeMaxTokens = maxOutputTokens;
+
       for (let sIdx = 0; sIdx < orderedStrategies.length; sIdx += 1) {
+        if (signal?.aborted) throw createUserAbortError();
         const st = orderedStrategies[sIdx];
-        const generationConfig = { maxOutputTokens };
-        if (st.useJsonMime) generationConfig.responseMimeType = 'application/json';
-        if (st.useThinkingZero && !activeModel.includes('3.5-flash-lite')) {
-          // Tắt suy nghĩ thừa để tăng tốc cho Gemini 2.5 / 3
-          if (activeModel.includes('2.5')) {
-            generationConfig.thinkingConfig = { thinkingBudget: 0 };
-          } else if (activeModel.includes('gemini-3')) {
-            generationConfig.thinkingConfig = { thinkingLevel: 'minimal' };
-          }
+        const generationConfig = {
+          maxOutputTokens: activeMaxTokens,
+        };
+
+        // Lưu ý (QA #5): Model mặc định gemini-3.5-flash-lite bỏ qua tham số temperature tùy chỉnh;
+        // do đó cơ chế làm mới khi bấm "Quét & Dịch lại" dựa vào refreshTag + thinkingLevel: 'medium' + cache: 'no-store'.
+        if (typeof temperature === 'number' && !activeModel.includes('3.5-flash-lite')) {
+          generationConfig.temperature = clamp(temperature, 0, 1);
         }
 
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+        if (st.useJsonMime) {
+          generationConfig.responseMimeType = 'application/json';
+        }
+        if (st.useSchema && responseSchema) {
+          generationConfig.responseSchema = responseSchema;
+        }
+        if (st.useThinking) {
+          const tc = buildThinkingConfig(activeModel, { preferFast, retryBoost });
+          if (tc) generationConfig.thinkingConfig = tc;
+        }
+
+        const merged = mergeAbortSignals(signal, REQUEST_TIMEOUT_MS);
 
         try {
           const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -1902,21 +2857,34 @@ async function callGeminiJson({
 
           const res = await fetch(endpoint, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal: controller.signal,
+            cache: 'no-store',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            signal: merged.signal,
             body: JSON.stringify({
               system_instruction: { parts: [{ text: systemPrompt }] },
               contents: [{ role: 'user', parts: userParts }],
               generationConfig,
             }),
           });
-          clearTimeout(timer);
+          merged.cleanup();
 
-          const data = await res.json().catch(() => ({}));
+          const dataRaw = await res.json().catch(() => ({}));
+          const data = isPlainObject(dataRaw) ? dataRaw : {};
 
           if (!res.ok) {
-            const errMsg = data?.error?.message || '';
-            // Nếu 400 -> thử hạ mức cấu hình (bỏ thinkingConfig / responseMimeType)
+            const errMsg = isPlainObject(data.error) ? data.error.message || '' : '';
+            if (
+              res.status === 400 &&
+              /max[_ ]?output[_ ]?tokens|output token/i.test(errMsg) &&
+              tokenLadderIdx < TOKEN_DOWNGRADE_LADDER.length - 1
+            ) {
+              tokenLadderIdx += 1;
+              activeMaxTokens = TOKEN_DOWNGRADE_LADDER[tokenLadderIdx];
+              sIdx -= 1;
+              continue;
+            }
             if (res.status === 400 && sIdx < orderedStrategies.length - 1) {
               continue;
             }
@@ -1930,25 +2898,27 @@ async function callGeminiJson({
               shouldSwitchModel = true;
               break;
             }
-            if (res.status === 429 || res.status === 503 || res.status === 500 || res.status === 502 || res.status === 504) {
+            if ([429, 500, 502, 503, 504].includes(res.status)) {
               globalApiCooldownUntil = Date.now() + (res.status === 429 ? 3500 : 1800);
               lastErr = new Error(buildFriendlyApiError(res.status, errMsg));
-              break; // Thoát vòng strategy để retry backoff
+              break;
             }
             throw new Error(buildFriendlyApiError(res.status, errMsg));
           }
 
           geminiStrategyCache.set(activeModel, st.id);
 
-          const parts = data?.candidates?.[0]?.content?.parts || [];
+          const candidates = Array.isArray(data.candidates) ? data.candidates : [];
+          const candidate = isPlainObject(candidates[0]) ? candidates[0] : {};
+          const finishReason = String(candidate.finishReason || '');
+          const parts = Array.isArray(candidate.content?.parts) ? candidate.content.parts : [];
           const textPart = parts
-            .filter((p) => !p.thought && typeof p.text === 'string')
+            .filter((p) => isPlainObject(p) && !p.thought && typeof p.text === 'string')
             .map((p) => p.text)
             .join('');
 
           if (!textPart.trim()) {
-            const blockReason =
-              data?.promptFeedback?.blockReason || data?.candidates?.[0]?.finishReason;
+            const blockReason = data.promptFeedback?.blockReason || finishReason;
             throw new Error(
               blockReason
                 ? `AI không thể trả kết quả (${blockReason}).`
@@ -1956,11 +2926,23 @@ async function callGeminiJson({
             );
           }
 
-          return safeParseAiJson(textPart);
+          const parsed = safeParseAiJson(textPart, { finishReason });
+          return {
+            parsed,
+            finishReason,
+            truncated: finishReason === 'MAX_TOKENS',
+            modelUsed: activeModel,
+          };
         } catch (err) {
-          clearTimeout(timer);
-          if (err?.fatal) throw err;
-          if (err?.name === 'AbortError') {
+          const wasExternal = merged.wasExternalAbort();
+          const wasTimeout = merged.wasTimeout();
+          merged.cleanup();
+
+          if (wasExternal || err?.isUserAbort || signal?.aborted) {
+            throw createUserAbortError();
+          }
+          if (err?.fatal || err?.code === 'MAX_TOKENS') throw err;
+          if (wasTimeout || err?.name === 'AbortError') {
             lastErr = new Error('Quá thời gian chờ phản hồi từ AI (timeout).');
             break;
           }
@@ -1976,7 +2958,7 @@ async function callGeminiJson({
   throw lastErr || new Error('Không thể kết nối tới máy chủ AI.');
 }
 
-// Gọi OpenAI-compatible Chat Completions (nếu người dùng đổi nhà cung cấp)
+// Gọi OpenAI-compatible Chat Completions (hỗ trợ AbortSignal thật)
 async function callOpenAiCompatibleJson({
   apiKey,
   model,
@@ -1984,8 +2966,11 @@ async function callOpenAiCompatibleJson({
   systemPrompt,
   userText,
   imagePart = null,
-  maxOutputTokens = 12000,
+  maxOutputTokens = OPENAI_MAX_OUTPUT_TOKENS,
+  temperature = 0.25,
+  signal = null,
 }) {
+  if (signal?.aborted) throw createUserAbortError();
   const cleanKey = String(apiKey || '').trim();
   if (!cleanKey) throw new Error('Chưa nhập API Key.');
   const baseUrl = String(customBaseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
@@ -2000,17 +2985,17 @@ async function callOpenAiCompatibleJson({
       ]
     : userText;
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const merged = mergeAbortSignals(signal, REQUEST_TIMEOUT_MS);
 
   try {
     const res = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
+      cache: 'no-store',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${cleanKey}`,
       },
-      signal: controller.signal,
+      signal: merged.signal,
       body: JSON.stringify({
         model: model || 'gpt-4o-mini',
         messages: [
@@ -2018,20 +3003,38 @@ async function callOpenAiCompatibleJson({
           { role: 'user', content: userContent },
         ],
         response_format: { type: 'json_object' },
+        temperature: clamp(temperature, 0, 1),
         max_tokens: maxOutputTokens,
       }),
     });
-    clearTimeout(timer);
+    merged.cleanup();
 
-    const data = await res.json().catch(() => ({}));
+    const dataRaw = await res.json().catch(() => ({}));
+    const data = isPlainObject(dataRaw) ? dataRaw : {};
     if (!res.ok) {
-      throw new Error(buildFriendlyApiError(res.status, data?.error?.message || ''));
+      const errMsg = isPlainObject(data.error) ? data.error.message || '' : '';
+      throw new Error(buildFriendlyApiError(res.status, errMsg));
     }
-    const text = data?.choices?.[0]?.message?.content || '';
-    return safeParseAiJson(text);
+    const choices = Array.isArray(data.choices) ? data.choices : [];
+    const choice = isPlainObject(choices[0]) ? choices[0] : {};
+    const finishReason = String(choice.finish_reason || '');
+    const text = isPlainObject(choice.message) ? String(choice.message.content || '') : '';
+    const parsed = safeParseAiJson(text, { finishReason });
+    return {
+      parsed,
+      finishReason,
+      truncated: finishReason === 'length',
+      modelUsed: model || 'gpt-4o-mini',
+    };
   } catch (err) {
-    clearTimeout(timer);
-    if (err?.name === 'AbortError') {
+    const wasExternal = merged.wasExternalAbort();
+    const wasTimeout = merged.wasTimeout();
+    merged.cleanup();
+
+    if (wasExternal || err?.isUserAbort || signal?.aborted) {
+      throw createUserAbortError();
+    }
+    if (wasTimeout || err?.name === 'AbortError') {
       throw new Error('Quá thời gian chờ phản hồi từ API (timeout).');
     }
     throw err;
@@ -2045,6 +3048,10 @@ async function callAiJson(settings, params) {
       model: settings.model,
       customBaseUrl: settings.customBaseUrl,
       ...params,
+      maxOutputTokens: Math.min(
+        params.maxOutputTokens || OPENAI_MAX_OUTPUT_TOKENS,
+        OPENAI_MAX_OUTPUT_TOKENS
+      ),
     });
   }
   return callGeminiJson({
@@ -2058,14 +3065,22 @@ async function fetchAvailableGeminiModels(apiKey) {
   const cleanKey = String(apiKey || '').trim();
   if (!cleanKey) throw new Error('Vui lòng nhập Gemini API Key trước.');
   const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(cleanKey)}`
+    `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(cleanKey)}`,
+    { cache: 'no-store' }
   );
-  const data = await res.json().catch(() => ({}));
+  const dataRaw = await res.json().catch(() => ({}));
+  const data = isPlainObject(dataRaw) ? dataRaw : {};
   if (!res.ok) {
-    throw new Error(buildFriendlyApiError(res.status, data?.error?.message || ''));
+    const errMsg = isPlainObject(data.error) ? data.error.message || '' : '';
+    throw new Error(buildFriendlyApiError(res.status, errMsg));
   }
-  const models = (data.models || [])
-    .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+  const models = (Array.isArray(data.models) ? data.models : [])
+    .filter(
+      (m) =>
+        isPlainObject(m) &&
+        Array.isArray(m.supportedGenerationMethods) &&
+        m.supportedGenerationMethods.includes('generateContent')
+    )
     .map((m) => String(m.name || '').replace(/^models\//, ''))
     .filter(
       (id) =>
@@ -2080,69 +3095,439 @@ async function fetchAvailableGeminiModels(apiKey) {
   return Array.from(new Set([DEFAULT_GEMINI_MODEL, ...models]));
 }
 
-async function callCombinedOcrAndTranslateApi(imageDataUrl, settings, isSequential, onStatus) {
-  const imagePart = await compressImageForApi(imageDataUrl, 1440, 0.86);
-  const parsed = await callAiJson(settings, {
-    systemPrompt: buildCombinedSystemPrompt(isSequential),
-    userText: 'Hãy đọc chính xác toàn bộ chữ Phồn thể, giữ đúng bố cục ảnh, tạo Pinyin từng âm tiết, dịch Tiếng Việt so le từng câu và liệt kê đầy đủ từ/cụm từ (kèm liên kết từ ly hợp).',
-    imagePart,
+// API riêng: dịch bù danh sách các câu/đoạn bị thiếu nghĩa Việt
+async function callCompleteMissingSegmentsApi(
+  fullRawText,
+  missingUnits,
+  settings,
+  { temperature = 0.4, onStatus = null, bypassStrategyCache = false, signal = null } = {}
+) {
+  if (!Array.isArray(missingUnits) || missingUnits.length === 0) return [];
+  const numbered = missingUnits.map((u, i) => `${i + 1}. ${u}`).join('\n');
+  const { parsed } = await callAiJson(settings, {
+    systemPrompt: SYSTEM_PROMPT_COMPLETE_MISSING,
+    userText: `Văn bản đầy đủ để hiểu ngữ cảnh:\n${fullRawText}\n\nDANH SÁCH ${missingUnits.length} CÂU BẮT BUỘC DỊCH BÙ ĐẦY ĐỦ 100% (không được bỏ câu nào):\n${numbered}`,
+    responseSchema: COMPLETION_SEGMENTS_SCHEMA,
     maxOutputTokens: 24576,
+    temperature,
+    retryBoost: true,
+    bypassStrategyCache,
     onStatus,
+    signal,
   });
-  return normalizeTranslationPayload(parsed);
+
+  if (!isPlainObject(parsed)) return [];
+  const segRaw = parsed.aligned_segments || parsed.s || [];
+  return Array.isArray(segRaw)
+    ? segRaw
+        .filter(isPlainObject)
+        .map((seg) => ({
+          traditional: normalizeCircledChars(String(seg.traditional ?? seg.t ?? '').trim()),
+          pinyin: String(seg.pinyin ?? seg.p ?? '').trim(),
+          vietnamese: String(seg.vietnamese ?? seg.v ?? '').trim(),
+        }))
+        .filter((s) => s.traditional && isValidVietnameseText(s.vietnamese))
+    : [];
 }
 
-async function callOcrOnlyApi(imageDataUrl, settings, onStatus) {
-  const imagePart = await compressImageForApi(imageDataUrl, 1536, 0.88);
-  const parsed = await callAiJson(settings, {
+async function callOcrOnlyApi(
+  imageDataUrl,
+  settings,
+  { onStatus, forceRefresh = false, retryAttempt = 0, signal = null } = {}
+) {
+  // Dùng chiến lược nén bảo toàn độ nét mặc định (3072 / 3.2MP / 0.92)
+  const imagePart = await compressImageForApi(imageDataUrl);
+  const refreshTag = forceRefresh ? `\n[Lượt quét mới: ${makeCacheBustToken(retryAttempt)}]` : '';
+  const { parsed } = await callAiJson(settings, {
     systemPrompt: SYSTEM_PROMPT_OCR_ONLY,
-    userText: 'Trích xuất chính xác toàn bộ chữ Phồn thể trong ảnh và giữ nguyên bố cục xuống dòng.',
+    userText: `Trích xuất chính xác 100% toàn bộ chữ Phồn thể trong ảnh và giữ nguyên bố cục xuống dòng.${refreshTag}`,
     imagePart,
-    maxOutputTokens: 8192,
+    responseSchema: OCR_ONLY_SCHEMA,
+    maxOutputTokens: 16384,
+    temperature: forceRefresh ? clamp(0.35 + retryAttempt * 0.1, 0.35, 0.6) : 0.15,
+    retryBoost: forceRefresh,
+    bypassStrategyCache: forceRefresh,
     onStatus,
+    signal,
   });
-  return formatQuizLines(String(parsed.raw || parsed.text || ''));
+  if (!isPlainObject(parsed)) return '';
+  return formatQuizLines(String(parsed.raw ?? parsed.text ?? ''));
 }
 
-async function callTranslateTextApi(rawText, settings, onStatus) {
-  const parsed = await callAiJson(settings, {
-    systemPrompt: SYSTEM_PROMPT_TRANSLATE,
+// [Bản vá QA #1] Đường thoát cuối khi văn bản quá dày từ vựng: chỉ dịch trọn 100% câu
+async function callTranslateSegmentsOnlyApi(
+  rawText,
+  settings,
+  { onStatus, temperature = 0.25, signal = null } = {}
+) {
+  const { parsed, finishReason } = await callAiJson(settings, {
+    systemPrompt:
+      'Dịch ĐẦY ĐỦ 100% từng câu sang Tiếng Việt vào mảng "aligned_segments". KHÔNG tạo bảng từ vựng để tránh tràn token.',
     userText: rawText,
-    maxOutputTokens: 24576,
+    responseSchema: COMPLETION_SEGMENTS_SCHEMA,
+    maxOutputTokens: 16384,
+    temperature,
     onStatus,
+    signal,
   });
-  return normalizeTranslationPayload({ ...parsed, raw: rawText });
+  const res = normalizeTranslationPayload(
+    { ...(isPlainObject(parsed) ? parsed : {}), raw: rawText, vocabulary_breakdown: [] },
+    finishReason
+  );
+  if (!res.rawText) res.rawText = formatQuizLines(rawText);
+  return { ...res, vocabTruncated: true };
 }
 
-async function callMissingVocabApi(rawText, missingChars, settings, onStatus) {
-  const parsed = await callAiJson(settings, {
+// [Bản vá QA #1] Chống đệ quy vô hạn MAX_TOKENS bằng depth guard & giảm dần chunkSize
+async function callTranslateTextApi(
+  rawText,
+  settings,
+  {
+    onStatus,
+    forceRefresh = false,
+    retryAttempt = 0,
+    autoComplete = true,
+    depth = 0,
+    signal = null,
+  } = {}
+) {
+  const refreshTag = forceRefresh ? `\n[Mã làm mới: ${makeCacheBustToken(retryAttempt)}]` : '';
+  const baseTemp = forceRefresh ? clamp(0.5 + retryAttempt * 0.08, 0.5, 0.7) : 0.25;
+
+  let res;
+  try {
+    const resp = await callAiJson(settings, {
+      systemPrompt: SYSTEM_PROMPT_TRANSLATE,
+      userText: `Dịch ĐẦY ĐỦ 100% văn bản sau (tuyệt đối không tóm tắt, không lược bỏ câu nào) và phân tích đầy đủ từ vựng:\n\n${rawText}${refreshTag}`,
+      responseSchema: TRANSLATE_RESPONSE_SCHEMA,
+      maxOutputTokens: GEMINI_MAX_OUTPUT_TOKENS,
+      temperature: baseTemp,
+      retryBoost: forceRefresh,
+      bypassStrategyCache: forceRefresh,
+      onStatus,
+      signal,
+    });
+    res = normalizeTranslationPayload(
+      { ...(isPlainObject(resp.parsed) ? resp.parsed : {}), raw: rawText },
+      resp.finishReason
+    );
+  } catch (err) {
+    if (err?.isUserAbort || signal?.aborted) throw createUserAbortError();
+    if (err?.code === 'MAX_TOKENS') {
+      if (depth < 3 && rawText.length > 140) {
+        const nextChunkSize = depth === 0 ? 320 : depth === 1 ? 200 : 120;
+        onStatus?.(`Văn bản dài, tự động chia nhỏ (${nextChunkSize} ký tự/phần)...`);
+        return callChunkedTranslateApi(rawText, settings, {
+          onStatus,
+          forceRefresh,
+          retryAttempt,
+          chunkSize: nextChunkSize,
+          depth: depth + 1,
+          signal,
+        });
+      }
+      onStatus?.('Văn bản quá dày từ vựng, đang ưu tiên dịch trọn 100% câu...');
+      return callTranslateSegmentsOnlyApi(rawText, settings, {
+        onStatus,
+        temperature: baseTemp,
+        signal,
+      });
+    }
+    throw err;
+  }
+
+  if (!res.rawText) res.rawText = formatQuizLines(rawText);
+  if (autoComplete) {
+    res = await ensureTranslationCompleteness(res, settings, { onStatus, forceRefresh, signal });
+  }
+  return res;
+}
+
+// [Bản vá QA #1] Dịch theo từng chunk an toàn, phân tách rõ truncated vs vocabTruncated
+async function callChunkedTranslateApi(
+  rawText,
+  settings,
+  {
+    onStatus,
+    forceRefresh = false,
+    retryAttempt = 0,
+    chunkSize = 420,
+    depth = 0,
+    signal = null,
+  } = {}
+) {
+  const chunks = splitTextIntoTranslationChunks(rawText, chunkSize);
+  let mergedSegments = [];
+  let mergedVocab = [];
+  let anyVocabIncomplete = false;
+
+  for (let i = 0; i < chunks.length; i += 1) {
+    if (signal?.aborted) throw createUserAbortError();
+    onStatus?.(`Đang dịch đủ phần ${i + 1}/${chunks.length}...`);
+    const partial = await callTranslateTextApi(chunks[i], settings, {
+      onStatus,
+      forceRefresh,
+      retryAttempt,
+      autoComplete: false,
+      depth: depth + 1,
+      signal,
+    });
+    if (partial.truncated || partial.vocabTruncated) anyVocabIncomplete = true;
+    mergedSegments = mergeAlignedSegments(
+      rawText,
+      mergedSegments,
+      partial.translation.aligned_segments
+    );
+    mergedVocab = mergeVocabLists(mergedVocab, partial.translation.vocabulary_breakdown);
+  }
+
+  const combined = {
+    rawText: formatQuizLines(rawText),
+    finishReason: anyVocabIncomplete ? 'MAX_TOKENS_VOCAB_ONLY' : 'STOP',
+    truncated: false,
+    vocabTruncated: anyVocabIncomplete,
+    translation: {
+      aligned_segments: mergedSegments,
+      vocabulary_breakdown: mergedVocab,
+      layout_blocks: [],
+      pinyin_char_map: {},
+    },
+  };
+  return ensureTranslationCompleteness(combined, settings, { onStatus, forceRefresh, signal });
+}
+
+// [Bản vá QA #1] Không giữ cờ truncated kẹt vĩnh viễn khi câu dịch đã đủ 100% (chỉ cắt mảng từ vựng)
+async function ensureTranslationCompleteness(
+  result,
+  settings,
+  { onStatus, forceRefresh = false, signal = null } = {}
+) {
+  let cur = result;
+  for (let pass = 1; pass <= 2; pass += 1) {
+    if (signal?.aborted) throw createUserAbortError();
+    const check = checkTranslationCompleteness(cur.rawText, cur.translation, cur.finishReason);
+    if (check.isComplete) break;
+
+    if (check.missingUnits.length === 0) {
+      if (cur.finishReason === 'MAX_TOKENS' || cur.finishReason === 'length') {
+        cur = { ...cur, finishReason: 'STOP', truncated: false, vocabTruncated: true };
+      }
+      break;
+    }
+
+    onStatus?.(`Phát hiện thiếu ${check.missingUnits.length} câu dịch, đang dịch bù (lần ${pass})...`);
+    try {
+      const additions = await callCompleteMissingSegmentsApi(
+        cur.rawText,
+        check.missingUnits,
+        settings,
+        {
+          temperature: pass === 1 ? 0.4 : 0.55,
+          onStatus,
+          bypassStrategyCache: forceRefresh && pass === 1,
+          signal,
+        }
+      );
+      if (additions.length === 0) break;
+      const nextSegs = mergeAlignedSegments(
+        cur.rawText,
+        cur.translation.aligned_segments,
+        additions
+      );
+      const afterCheck = checkTranslationCompleteness(
+        cur.rawText,
+        { ...cur.translation, aligned_segments: nextSegs },
+        ''
+      );
+      const vocabWasCut =
+        Boolean(cur.vocabTruncated) ||
+        cur.finishReason === 'MAX_TOKENS' ||
+        cur.finishReason === 'length' ||
+        cur.finishReason === 'MAX_TOKENS_VOCAB_ONLY';
+      cur = {
+        ...cur,
+        finishReason: afterCheck.missingUnits.length === 0 ? 'STOP' : cur.finishReason,
+        truncated: false,
+        vocabTruncated: vocabWasCut,
+        translation: { ...cur.translation, aligned_segments: nextSegs },
+      };
+    } catch (err) {
+      if (err?.isUserAbort || signal?.aborted) throw createUserAbortError();
+      break;
+    }
+  }
+  return cur;
+}
+
+// Gọi gộp 1 lượt: OCR + Dịch đủ 100% + Schema chặt + Completeness Check + Fallback 2 bước
+async function callCombinedOcrAndTranslateApi(
+  imageDataUrl,
+  settings,
+  isSequential,
+  { onStatus = null, forceRefresh = false, retryAttempt = 0, signal = null } = {}
+) {
+  // Dùng chiến lược nén bảo toàn độ nét mặc định (3072 / 3.2MP / 0.92)
+  const imagePart = await compressImageForApi(imageDataUrl);
+  const refreshTemp = forceRefresh
+    ? clamp(0.5 + Math.max(0, retryAttempt - 1) * 0.1, 0.5, 0.7)
+    : 0.25;
+  const refreshTag = forceRefresh
+    ? `\n\n[LÀM MỚI #${retryAttempt || 1} • Token: ${makeCacheBustToken(retryAttempt)}]: Hãy quét lại toàn bộ ảnh từ đầu, KHÔNG lặp lại bản dịch lỗi cũ và đảm bảo dịch đầy đủ 100% từng câu + từ vựng.`
+    : '';
+
+  let result;
+  try {
+    const resp = await callAiJson(settings, {
+      systemPrompt: buildCombinedSystemPrompt(isSequential, forceRefresh),
+      userText: `Hãy đọc chính xác 100% chữ Phồn thể trong ảnh, giữ đúng bố cục, tạo Pinyin từng âm tiết, dịch Tiếng Việt ĐẦY ĐỦ 100% mọi câu/lượt thoại/phương án (tuyệt đối không tóm tắt) và phân tích đầy đủ từ vựng từ đầu tới cuối.${refreshTag}`,
+      imagePart,
+      responseSchema: COMBINED_RESPONSE_SCHEMA,
+      maxOutputTokens: GEMINI_MAX_OUTPUT_TOKENS,
+      temperature: refreshTemp,
+      retryBoost: forceRefresh,
+      bypassStrategyCache: forceRefresh,
+      onStatus,
+      signal,
+    });
+    result = normalizeTranslationPayload(resp.parsed, resp.finishReason);
+
+    if (result.truncated && result.rawText) {
+      onStatus?.('Phản hồi dài bị cắt token, tự động chuyển sang hoàn thiện bản dịch...');
+      result = await ensureTranslationCompleteness(result, settings, {
+        onStatus,
+        forceRefresh,
+        signal,
+      });
+    }
+  } catch (err) {
+    if (err?.isUserAbort || signal?.aborted) throw createUserAbortError();
+    if (err?.code === 'MAX_TOKENS') {
+      onStatus?.(
+        'Ảnh nhiều chữ bị chạm giới hạn token, đang chuyển sang chế độ 2 bước để dịch đủ 100%...'
+      );
+      let ocrText = trySalvageRawFromPartialJson(err.rawPartial || '');
+      if (!ocrText || countHanChars(ocrText) < 5) {
+        ocrText = await callOcrOnlyApi(imageDataUrl, settings, {
+          onStatus,
+          forceRefresh,
+          retryAttempt,
+          signal,
+        });
+      }
+      if (!ocrText) throw err;
+      return callChunkedTranslateApi(ocrText, settings, {
+        onStatus,
+        forceRefresh,
+        retryAttempt,
+        chunkSize: 420,
+        depth: 0,
+        signal,
+      });
+    }
+    throw err;
+  }
+
+  result = await ensureTranslationCompleteness(result, settings, {
+    onStatus,
+    forceRefresh,
+    signal,
+  });
+  return result;
+}
+
+async function callMissingVocabApi(rawText, missingChars, settings, onStatus, signal = null) {
+  const { parsed } = await callAiJson(settings, {
     systemPrompt: SYSTEM_PROMPT_MISSING_VOCAB,
-    userText: `Văn bản gốc:\n${rawText}\n\nCác chữ Hán đang thiếu trong bảng từ vựng: ${missingChars.join(' ')}`,
-    maxOutputTokens: 8192,
+    userText: `Văn bản gốc:\n${rawText}\n\nCác chữ Hán đang thiếu trong bảng từ vựng: ${missingChars.join(' ')}\nHãy trả về phân tích đầy đủ (word, pinyin, han_viet, type, meaning, linked_parts).`,
+    responseSchema: VOCAB_LIST_SCHEMA,
+    maxOutputTokens: 16384,
+    temperature: 0.25,
     onStatus,
+    signal,
   });
-  return normalizeVocabList(parsed.w || parsed.vocabulary_breakdown || []);
+  if (!isPlainObject(parsed)) return [];
+  return normalizeVocabList(parsed.vocabulary_breakdown || parsed.w || []);
 }
 
-async function callMissingPinyinApi(rawText, missingChars, settings, onStatus) {
-  const parsed = await callAiJson(settings, {
+async function callQuickWordLookupApi(word, contextSentence, settings, signal = null) {
+  const cleanWord = String(word || '').trim();
+  if (!cleanWord) throw new Error('Không xác định được từ cần tra.');
+
+  const { parsed } = await callAiJson(settings, {
+    systemPrompt: SYSTEM_PROMPT_QUICK_WORD,
+    userText: `Từ cần tra: "${cleanWord}"\nNgữ cảnh câu: "${contextSentence || cleanWord}"\nHãy trả về đầy đủ word, pinyin, han_viet, type, meaning, linked_parts.`,
+    responseSchema: QUICK_WORD_SCHEMA,
+    maxOutputTokens: 2048,
+    temperature: 0.2,
+    preferFast: true,
+    signal,
+  });
+
+  if (!isPlainObject(parsed)) {
+    throw new Error('AI không trả về dữ liệu hợp lệ cho từ này.');
+  }
+  const rawEntry = isPlainObject(parsed.entry) ? parsed.entry : parsed;
+  const normalized = normalizeSingleVocabEntry({
+    ...rawEntry,
+    word: rawEntry.word || rawEntry.term || cleanWord,
+  });
+  if (!normalized) {
+    throw new Error('AI không trả về dữ liệu hợp lệ cho từ này.');
+  }
+  return normalized;
+}
+
+async function callMissingPinyinApi(rawText, missingChars, settings, onStatus, signal = null) {
+  const { parsed } = await callAiJson(settings, {
     systemPrompt: SYSTEM_PROMPT_MISSING_PINYIN,
     userText: `Văn bản gốc:\n${rawText}\n\nCác chữ cần bổ sung Pinyin: ${missingChars.join(' ')}`,
-    maxOutputTokens: 4096,
+    responseSchema: PINYIN_MAP_SCHEMA,
+    maxOutputTokens: 8192,
+    temperature: 0.15,
+    preferFast: true,
     onStatus,
+    signal,
   });
-  return parsed.map && typeof parsed.map === 'object' ? parsed.map : {};
+
+  const map = {};
+  if (!isPlainObject(parsed)) return map;
+  if (Array.isArray(parsed.entries)) {
+    for (const item of parsed.entries) {
+      if (!isPlainObject(item)) continue;
+      if (item.char && item.pinyin && isHanChar(String(item.char).trim())) {
+        map[String(item.char).trim()] = String(item.pinyin).trim();
+      }
+    }
+  } else if (isPlainObject(parsed.map)) {
+    for (const [k, v] of Object.entries(parsed.map)) {
+      if (isHanChar(k) && typeof v === 'string' && v.trim()) {
+        map[k] = v.trim();
+      }
+    }
+  }
+  return map;
 }
 
-async function callFixVocabViApi(badEntries, settings, onStatus) {
-  const slim = badEntries.map((v) => ({ t: v.term, h: v.han_viet, l: v.pos, m: v.meaning }));
-  const parsed = await callAiJson(settings, {
+async function callFixVocabViApi(badEntries, settings, onStatus, signal = null) {
+  const slim = badEntries.filter(isPlainObject).map((v) => ({
+    word: v.word || v.term,
+    han_viet: v.han_viet,
+    type: v.type || v.pos,
+    meaning: v.meaning,
+  }));
+  if (slim.length === 0) return [];
+  const { parsed } = await callAiJson(settings, {
     systemPrompt: SYSTEM_PROMPT_FIX_VOCAB_VI,
     userText: JSON.stringify(slim),
+    responseSchema: FIX_VI_SCHEMA,
     maxOutputTokens: 8192,
+    temperature: 0.15,
+    preferFast: true,
     onStatus,
+    signal,
   });
-  return Array.isArray(parsed.items) ? parsed.items : [];
+  if (!isPlainObject(parsed) || !Array.isArray(parsed.items)) return [];
+  return parsed.items.filter(isPlainObject);
 }
 
 // ============================================================================
@@ -2255,7 +3640,7 @@ function ConfirmModal({ state, onCancel, onConfirm, isDark }) {
   );
 }
 
-// Hộp thoại phóng to xem ảnh gốc — tích hợp cuộn con lăn chuột / touchpad tại vị trí con trỏ
+// Hộp thoại phóng to xem ảnh gốc
 function ImageLightboxModal({ image, onClose, onEdit }) {
   const [zoom, setZoom] = useState(1);
   const [natSize, setNatSize] = useState({ width: 0, height: 0 });
@@ -2299,6 +3684,16 @@ function ImageLightboxModal({ image, onClose, onEdit }) {
       return Math.max(0.5, Math.min(5, Number(rawNext.toFixed(2))));
     });
   }, []);
+
+  // [Bản vá QA #4] Khóa cuộn nền khi mở lightbox phóng to ảnh
+  useEffect(() => {
+    if (!image) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [image]);
 
   useEffect(() => {
     setZoom(1);
@@ -2356,9 +3751,8 @@ function ImageLightboxModal({ image, onClose, onEdit }) {
   useEffect(() => {
     if (!image) return;
     const onKey = (e) => {
-      if (e.key === 'Escape') {
-        onClose?.();
-      } else if (e.key === '+' || e.key === '=') {
+      if (e.key === 'Escape') onClose?.();
+      else if (e.key === '+' || e.key === '=') {
         e.preventDefault();
         applyZoom((z) => z + 0.25);
       } else if (e.key === '-' || e.key === '_') {
@@ -2373,8 +3767,9 @@ function ImageLightboxModal({ image, onClose, onEdit }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [image, onClose, applyZoom]);
 
+  // [Bản vá QA #4] Chỉ kích hoạt kéo bằng chuột, tránh xung đột cảm ứng cuộn/zoom trên di động
   const handleImgPointerDown = (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || e.pointerType !== 'mouse') return;
     const viewer = viewerRef.current;
     if (!viewer) return;
     const canPan =
@@ -2464,10 +3859,7 @@ function ImageLightboxModal({ image, onClose, onEdit }) {
           >
             <ZoomOut className="w-4 h-4" />
           </button>
-          <span
-            className="text-xs font-mono w-12 text-center select-none"
-            title="Cuộn con lăn chuột trên ảnh để phóng to / thu nhỏ"
-          >
+          <span className="text-xs font-mono w-12 text-center select-none">
             {Math.round(zoom * 100)}%
           </span>
           <button
@@ -2545,15 +3937,18 @@ function ImageLightboxModal({ image, onClose, onEdit }) {
   );
 }
 
-// Hộp thoại Cắt & Chỉnh sửa ảnh trực quan (kéo vẽ/di chuyển khung cắt, xoay, lật, sáng/tương phản/đen trắng)
+// [Bản vá QA #4] Hộp thoại Cắt & Chỉnh sửa ảnh: bake preview xoay/lật để không bao giờ tràn khung,
+// gộp đủ bộ lọc/xoay/lật khi bấm "Áp dụng cắt"
 function ImageEditorModal({ image, isDark, allowRescan, onClose, onSave }) {
   const [workingUrl, setWorkingUrl] = useState(image?.dataUrl || '');
+  const [previewUrl, setPreviewUrl] = useState(image?.dataUrl || '');
+  const [isBakingPreview, setIsBakingPreview] = useState(false);
   const [rotate, setRotate] = useState(0);
   const [flipH, setFlipH] = useState(false);
   const [brightness, setBrightness] = useState(100);
   const [contrast, setContrast] = useState(100);
   const [grayscale, setGrayscale] = useState(false);
-  const [crop, setCrop] = useState(null); // {x, y, w, h} normalized 0..1
+  const [crop, setCrop] = useState(null);
   const [natSize, setNatSize] = useState({ w: 0, h: 0 });
   const [applying, setApplying] = useState(false);
 
@@ -2562,14 +3957,59 @@ function ImageEditorModal({ image, isDark, allowRescan, onClose, onSave }) {
 
   useEffect(() => {
     if (!image) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [image]);
+
+  useEffect(() => {
+    if (!image) return;
     setWorkingUrl(image.dataUrl);
+    setPreviewUrl(image.dataUrl);
     setRotate(0);
     setFlipH(false);
     setBrightness(100);
     setContrast(100);
     setGrayscale(false);
     setCrop(null);
-  }, [image?.id]);
+  }, [image?.id, image?.dataUrl]);
+
+  // Bake xoay/lật ra previewUrl riêng để ảnh chữ nhật quay 90°/270° luôn nằm gọn trong khung cắt
+  useEffect(() => {
+    if (!image) return;
+    if (rotate === 0 && !flipH) {
+      setPreviewUrl(workingUrl);
+      setIsBakingPreview(false);
+      return;
+    }
+    let cancelled = false;
+    setIsBakingPreview(true);
+    transformImageDataUrl(workingUrl, {
+      rotate,
+      flipH,
+      brightness: 100,
+      contrast: 100,
+      grayscale: false,
+      crop: null,
+    })
+      .then((url) => {
+        if (!cancelled) {
+          setPreviewUrl(url);
+          setIsBakingPreview(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPreviewUrl(workingUrl);
+          setIsBakingPreview(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [image, workingUrl, rotate, flipH]);
 
   if (!image) return null;
 
@@ -2583,6 +4023,7 @@ function ImageEditorModal({ image, isDark, allowRescan, onClose, onSave }) {
   };
 
   const startDrag = (mode, e) => {
+    if (isBakingPreview || applying) return;
     e.preventDefault();
     e.stopPropagation();
     const pt = getRelPoint(e.clientX, e.clientY);
@@ -2639,19 +4080,26 @@ function ImageEditorModal({ image, isDark, allowRescan, onClose, onSave }) {
     window.addEventListener('pointerup', onUp);
   };
 
+  // Gộp đầy đủ xoay, lật, độ sáng, tương phản, đen trắng vào ảnh đã cắt rồi reset về mặc định
   const applyCropNow = async () => {
     if (!crop) return;
     setApplying(true);
     try {
       const nextUrl = await transformImageDataUrl(workingUrl, {
-        rotate: 0,
-        flipH: false,
-        brightness: 100,
-        contrast: 100,
-        grayscale: false,
+        rotate,
+        flipH,
+        brightness,
+        contrast,
+        grayscale,
         crop,
       });
       setWorkingUrl(nextUrl);
+      setPreviewUrl(nextUrl);
+      setRotate(0);
+      setFlipH(false);
+      setBrightness(100);
+      setContrast(100);
+      setGrayscale(false);
       setCrop(null);
     } finally {
       setApplying(false);
@@ -2678,6 +4126,7 @@ function ImageEditorModal({ image, isDark, allowRescan, onClose, onSave }) {
 
   const resetAll = () => {
     setWorkingUrl(image.dataUrl);
+    setPreviewUrl(image.dataUrl);
     setRotate(0);
     setFlipH(false);
     setBrightness(100);
@@ -2732,7 +4181,7 @@ function ImageEditorModal({ image, isDark, allowRescan, onClose, onSave }) {
               className="relative inline-block max-w-full max-h-[60vh] select-none touch-none cursor-crosshair overflow-hidden rounded-lg"
             >
               <img
-                src={workingUrl}
+                src={previewUrl || workingUrl}
                 alt={image.name}
                 draggable={false}
                 onLoad={(e) =>
@@ -2741,67 +4190,68 @@ function ImageEditorModal({ image, isDark, allowRescan, onClose, onSave }) {
                     h: e.currentTarget.naturalHeight,
                   })
                 }
-                className="block max-w-full max-h-[60vh] object-contain"
+                className="block w-auto h-auto max-w-full max-h-[60vh]"
                 style={{
-                  transform: `rotate(${rotate}deg) scaleX(${flipH ? -1 : 1})`,
                   filter: `brightness(${brightness}%) contrast(${contrast}%)${
                     grayscale ? ' grayscale(100%)' : ''
                   }`,
                 }}
               />
 
+              {isBakingPreview && (
+                <div className="absolute inset-0 bg-black/45 flex items-center justify-center text-white text-xs gap-2 pointer-events-none">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Đang cập nhật hướng ảnh...
+                </div>
+              )}
+
               {crop && (
-                <>
-                  {/* Vùng tối ngoài khung cắt */}
-                  <div
-                    className="absolute border-2 border-indigo-400 shadow-[0_0_0_9999px_rgba(0,0,0,0.55)] cursor-move"
-                    style={{
-                      left: `${crop.x * 100}%`,
-                      top: `${crop.y * 100}%`,
-                      width: `${crop.w * 100}%`,
-                      height: `${crop.h * 100}%`,
-                    }}
-                    onPointerDown={(e) => startDrag('move', e)}
-                  >
-                    {/* Lưới 1/3 */}
-                    <div className="absolute inset-0 pointer-events-none grid grid-cols-3 grid-rows-3">
-                      <div className="border-r border-b border-white/30" />
-                      <div className="border-r border-b border-white/30" />
-                      <div className="border-b border-white/30" />
-                      <div className="border-r border-b border-white/30" />
-                      <div className="border-r border-b border-white/30" />
-                      <div className="border-b border-white/30" />
-                      <div className="border-r border-white/30" />
-                      <div className="border-r border-white/30" />
-                      <div />
-                    </div>
-                    {/* 4 góc kéo kích thước */}
-                    {['nw', 'ne', 'sw', 'se'].map((corner) => (
-                      <div
-                        key={corner}
-                        onPointerDown={(e) => startDrag(corner, e)}
-                        className={`absolute w-4 h-4 bg-indigo-500 border-2 border-white rounded-full ${
-                          corner === 'nw'
-                            ? '-top-2 -left-2 cursor-nwse-resize'
-                            : corner === 'ne'
-                            ? '-top-2 -right-2 cursor-nesw-resize'
-                            : corner === 'sw'
-                            ? '-bottom-2 -left-2 cursor-nesw-resize'
-                            : '-bottom-2 -right-2 cursor-nwse-resize'
-                        }`}
-                      />
-                    ))}
-                    {cropPx && (
-                      <span className="absolute -top-6 left-0 px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-mono whitespace-nowrap pointer-events-none">
-                        {cropPx}
-                      </span>
-                    )}
+                <div
+                  className="absolute border-2 border-indigo-400 shadow-[0_0_0_9999px_rgba(0,0,0,0.55)] cursor-move"
+                  style={{
+                    left: `${crop.x * 100}%`,
+                    top: `${crop.y * 100}%`,
+                    width: `${crop.w * 100}%`,
+                    height: `${crop.h * 100}%`,
+                  }}
+                  onPointerDown={(e) => startDrag('move', e)}
+                >
+                  <div className="absolute inset-0 pointer-events-none grid grid-cols-3 grid-rows-3">
+                    <div className="border-r border-b border-white/30" />
+                    <div className="border-r border-b border-white/30" />
+                    <div className="border-b border-white/30" />
+                    <div className="border-r border-b border-white/30" />
+                    <div className="border-r border-b border-white/30" />
+                    <div className="border-b border-white/30" />
+                    <div className="border-r border-white/30" />
+                    <div className="border-r border-white/30" />
+                    <div />
                   </div>
-                </>
+                  {['nw', 'ne', 'sw', 'se'].map((corner) => (
+                    <div
+                      key={corner}
+                      onPointerDown={(e) => startDrag(corner, e)}
+                      className={`absolute w-4 h-4 bg-indigo-500 border-2 border-white rounded-full ${
+                        corner === 'nw'
+                          ? '-top-2 -left-2 cursor-nwse-resize'
+                          : corner === 'ne'
+                          ? '-top-2 -right-2 cursor-nesw-resize'
+                          : corner === 'sw'
+                          ? '-bottom-2 -left-2 cursor-nesw-resize'
+                          : '-bottom-2 -right-2 cursor-nwse-resize'
+                      }`}
+                    />
+                  ))}
+                  {cropPx && (
+                    <span className="absolute -top-6 left-0 px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-mono whitespace-nowrap pointer-events-none">
+                      {cropPx}
+                    </span>
+                  )}
+                </div>
               )}
             </div>
             <p className="text-[11px] opacity-70 mt-2 text-center">
-              Kéo chuột hoặc ngón tay trực tiếp lên ảnh để khoanh vùng cần cắt. (Lưu ý: Xoay/lật được áp dụng khi bấm Lưu.)
+              Kéo chuột hoặc ngón tay trực tiếp lên ảnh để khoanh vùng cần cắt (ảnh xuất PNG sắc nét).
             </p>
           </div>
 
@@ -2830,9 +4280,9 @@ function ImageEditorModal({ image, isDark, allowRescan, onClose, onSave }) {
                 {crop && (
                   <button
                     type="button"
-                    disabled={applying}
+                    disabled={applying || isBakingPreview}
                     onClick={applyCropNow}
-                    className="px-2 py-1.5 rounded-lg font-semibold bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer"
+                    className="px-2 py-1.5 rounded-lg font-semibold bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer disabled:opacity-60"
                   >
                     Áp dụng cắt
                   </button>
@@ -2845,7 +4295,10 @@ function ImageEditorModal({ image, isDark, allowRescan, onClose, onSave }) {
               <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setRotate((r) => (r - 90 + 360) % 360)}
+                  onClick={() => {
+                    setRotate((r) => (r - 90 + 360) % 360);
+                    setCrop(null);
+                  }}
                   className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-semibold cursor-pointer ${
                     isDark ? 'bg-slate-800 hover:bg-slate-700' : 'bg-slate-100 hover:bg-slate-200'
                   }`}
@@ -2854,7 +4307,10 @@ function ImageEditorModal({ image, isDark, allowRescan, onClose, onSave }) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setRotate((r) => (r + 90) % 360)}
+                  onClick={() => {
+                    setRotate((r) => (r + 90) % 360);
+                    setCrop(null);
+                  }}
                   className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-semibold cursor-pointer ${
                     isDark ? 'bg-slate-800 hover:bg-slate-700' : 'bg-slate-100 hover:bg-slate-200'
                   }`}
@@ -2863,7 +4319,10 @@ function ImageEditorModal({ image, isDark, allowRescan, onClose, onSave }) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setFlipH((f) => !f)}
+                  onClick={() => {
+                    setFlipH((f) => !f);
+                    setCrop(null);
+                  }}
                   className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-semibold cursor-pointer ${
                     flipH
                       ? 'bg-indigo-600 text-white'
@@ -2946,7 +4405,7 @@ function ImageEditorModal({ image, isDark, allowRescan, onClose, onSave }) {
           </button>
           <button
             type="button"
-            disabled={applying}
+            disabled={applying || isBakingPreview}
             onClick={() => handleCommit(false)}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-semibold bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer disabled:opacity-60"
           >
@@ -2956,7 +4415,7 @@ function ImageEditorModal({ image, isDark, allowRescan, onClose, onSave }) {
           {allowRescan && (
             <button
               type="button"
-              disabled={applying}
+              disabled={applying || isBakingPreview}
               onClick={() => handleCommit(true)}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-semibold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer disabled:opacity-60"
             >
@@ -3028,7 +4487,6 @@ function SettingsModal({ open, settings, isDark, onClose, onSave, onToast }) {
           </button>
         </div>
 
-        {/* Nhà cung cấp */}
         <div className="space-y-2">
           <label className="text-xs font-bold uppercase tracking-wider opacity-70">
             Nhà cung cấp API
@@ -3062,7 +4520,6 @@ function SettingsModal({ open, settings, isDark, onClose, onSave, onToast }) {
           </div>
         </div>
 
-        {/* API Key */}
         <div className="space-y-2">
           <label className="text-xs font-bold uppercase tracking-wider opacity-70 flex items-center gap-1.5">
             <Key className="w-3.5 h-3.5" /> API Key (chỉ lưu trong trình duyệt máy này)
@@ -3108,7 +4565,6 @@ function SettingsModal({ open, settings, isDark, onClose, onSave, onToast }) {
           </div>
         )}
 
-        {/* Model */}
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <label className="text-xs font-bold uppercase tracking-wider opacity-70">Model AI</label>
@@ -3161,7 +4617,6 @@ function SettingsModal({ open, settings, isDark, onClose, onSave, onToast }) {
           )}
         </div>
 
-        {/* Số ảnh xử lý song song */}
         <div className="space-y-2">
           <div className="flex items-center justify-between text-xs">
             <span className="font-bold uppercase tracking-wider opacity-70">
@@ -3180,14 +4635,13 @@ function SettingsModal({ open, settings, isDark, onClose, onSave, onToast }) {
             className="w-full accent-indigo-500"
           />
           <p className="text-[11px] opacity-70">
-            Mặc định <strong>3 ảnh/lượt</strong> giúp xử lý nhanh và cân bằng. Nếu gặp lỗi 503/429 khi mạng bận, ứng dụng sẽ tự động thử lại và chuyển model dự phòng (hoặc bạn có thể hạ xuống 1–2 ảnh/lượt).
+            Mặc định <strong>3 ảnh/lượt</strong>. Đã bật Structured Outputs (JSON Schema), giới hạn <strong>65.536 token đầu ra</strong> và tự động dịch bù khi phát hiện câu thiếu.
           </p>
         </div>
 
-        {/* Hiển thị mặc định ở mục Văn bản Phồn thể gốc & Đối chiếu */}
         <div className="space-y-2 pt-2 border-t border-slate-700/40">
           <div className="text-xs font-bold uppercase tracking-wider opacity-70">
-            Hiển thị mặc định ở mục Văn bản Phồn thể gốc &amp; Đối chiếu
+            Hiển thị mặc định ở mục Đối chiếu
           </div>
           <div className="flex flex-wrap gap-3 text-sm">
             <label className="inline-flex items-center gap-2 cursor-pointer">
@@ -3238,7 +4692,7 @@ function SettingsModal({ open, settings, isDark, onClose, onSave, onToast }) {
   );
 }
 
-// Hộp thoại Lịch sử & Thư mục Đợt (CHỈ hiển thị các đợt đã thực sự lưu trong savedBatchIds)
+// Hộp thoại Lịch sử & Thư mục Đợt
 function HistoryModal({
   open,
   batches,
@@ -3317,7 +4771,6 @@ function HistoryModal({
               className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
                 isDark ? 'bg-slate-800 hover:bg-slate-700' : 'bg-slate-200 hover:bg-slate-300'
               }`}
-              title="Sao lưu các đợt đã lưu ra tệp JSON"
             >
               <FileJson className="w-3.5 h-3.5" />
               Xuất JSON
@@ -3354,7 +4807,6 @@ function HistoryModal({
         </div>
 
         <div className="p-4 space-y-3 flex-1 overflow-y-auto">
-          {/* Thông báo trạng thái đợt nháp hiện tại (chỉ chốt lưu hoặc bỏ khi bấm "Đợt mới") */}
           {draftBatch && (
             <div
               className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
@@ -3393,7 +4845,6 @@ function HistoryModal({
             </div>
           )}
 
-          {/* Tìm kiếm & tạo thư mục */}
           <div className="flex flex-wrap gap-2">
             <div className="relative flex-1 min-w-[180px]">
               <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 opacity-50" />
@@ -3409,65 +4860,71 @@ function HistoryModal({
                 }`}
               />
             </div>
-            <form
-              className="flex gap-1.5"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!newFolderName.trim()) return;
-                onCreateFolder(newFolderName.trim());
-                setNewFolderName('');
-              }}
-            >
+            <div className="flex gap-1.5">
               <input
                 type="text"
                 value={newFolderName}
                 onChange={(e) => setNewFolderName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && newFolderName.trim()) {
+                    onCreateFolder(newFolderName.trim());
+                    setNewFolderName('');
+                  }
+                }}
                 placeholder="Tên thư mục mới..."
-                className={`px-3 py-2 rounded-xl border text-sm outline-none w-36 sm:w-44 ${
+                className={`w-36 sm:w-44 px-3 py-2 rounded-xl border text-xs outline-none ${
                   isDark
                     ? 'bg-slate-950 border-slate-700 focus:border-indigo-500'
                     : 'bg-slate-50 border-slate-300 focus:border-indigo-500'
                 }`}
               />
               <button
-                type="submit"
-                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer"
+                type="button"
+                onClick={() => {
+                  if (!newFolderName.trim()) return;
+                  onCreateFolder(newFolderName.trim());
+                  setNewFolderName('');
+                }}
+                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold cursor-pointer"
               >
-                <FolderPlus className="w-4 h-4" />
+                <FolderPlus className="w-3.5 h-3.5" />
+                Tạo
               </button>
-            </form>
+            </div>
           </div>
 
-          {/* Bộ lọc thư mục */}
           <div className="flex flex-wrap gap-1.5">
             {[
-              { id: 'ALL', name: 'Tất cả' },
-              { id: 'UNASSIGNED', name: 'Chưa phân loại' },
-            ].map((f) => (
+              { id: 'ALL', label: `Tất cả (${savedBatchIds.size})` },
+              {
+                id: 'UNASSIGNED',
+                label: `Chưa phân loại (${batches.filter((b) => savedBatchIds.has(b.id) && !b.folderId).length})`,
+              },
+            ].map((tab) => (
               <button
-                key={f.id}
+                key={tab.id}
                 type="button"
-                onClick={() => setSelectedFolder(f.id)}
+                onClick={() => setSelectedFolder(tab.id)}
                 className={`px-3 py-1 rounded-full text-xs font-semibold cursor-pointer ${
-                  selectedFolder === f.id
+                  selectedFolder === tab.id
                     ? 'bg-indigo-600 text-white'
                     : isDark
-                    ? 'bg-slate-800 hover:bg-slate-700'
-                    : 'bg-slate-100 hover:bg-slate-200'
+                    ? 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
                 }`}
               >
-                {f.name}
+                {tab.label}
               </button>
             ))}
-            {folders.map((f) => (
+            {(folders || []).map((f) => (
               <div
                 key={f.id}
                 className={`inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-full text-xs font-semibold ${
                   selectedFolder === f.id
                     ? 'bg-indigo-600 text-white'
                     : isDark
-                    ? 'bg-slate-800'
-                    : 'bg-slate-100'
+                    ? 'bg-slate-800 text-slate-300'
+                    : 'bg-slate-100 text-slate-700'
                 }`}
               >
                 <button
@@ -3475,15 +4932,16 @@ function HistoryModal({
                   onClick={() => setSelectedFolder(f.id)}
                   className="inline-flex items-center gap-1 cursor-pointer"
                 >
-                  <Folder className="w-3 h-3" /> {f.name}
+                  <Folder className="w-3 h-3" />
+                  {f.name}
                 </button>
                 <button
                   type="button"
                   onClick={() => {
-                    if (selectedFolder === f.id) setSelectedFolder('ALL');
                     onDeleteFolder(f.id);
+                    if (selectedFolder === f.id) setSelectedFolder('ALL');
                   }}
-                  className="p-0.5 rounded-full hover:bg-rose-500/30 cursor-pointer"
+                  className="p-0.5 rounded-full hover:bg-black/25 cursor-pointer"
                   title="Xóa thư mục"
                 >
                   <X className="w-3 h-3" />
@@ -3492,133 +4950,137 @@ function HistoryModal({
             ))}
           </div>
 
-          {/* Danh sách đợt đã lưu */}
           {visibleBatches.length === 0 ? (
-            <div className="py-12 text-center opacity-60 text-sm space-y-1">
-              <Database className="w-8 h-8 mx-auto opacity-50" />
-              <p>Chưa có đợt dịch nào được lưu trong mục này.</p>
-              <p className="text-xs">
-                {saveHistoryEnabled ? (
-                  <>
-                    Nút <strong>Lưu lịch sử</strong> đang BẬT. Đợt hiện tại sẽ được lưu vào đây khi bạn bấm <strong>Đợt mới</strong>.
-                  </>
-                ) : (
-                  <>
-                    Nút <strong>Lưu lịch sử</strong> đang TẮT. Bật nút đó lên trước khi bấm <strong>Đợt mới</strong> nếu bạn muốn lưu đợt dịch.
-                  </>
-                )}
-              </p>
+            <div
+              className={`rounded-2xl border border-dashed p-8 text-center text-sm opacity-70 ${
+                isDark ? 'border-slate-700' : 'border-slate-300'
+              }`}
+            >
+              Chưa có đợt dịch nào được lưu trong mục này.
             </div>
           ) : (
             <div className="space-y-2">
-              {visibleBatches.map((b) => (
-                <div
-                  key={b.id}
-                  className={`flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border transition ${
-                    b.id === activeBatchId
-                      ? 'border-indigo-500 bg-indigo-500/10'
-                      : isDark
-                      ? 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
-                      : 'border-slate-200 bg-slate-50 hover:border-slate-300'
-                  }`}
-                >
-                  <div className="min-w-0 flex-1">
-                    {editingId === b.id ? (
-                      <form
-                        className="flex gap-1.5"
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          onRenameBatch(b.id, editingTitle.trim() || b.title);
-                          setEditingId(null);
-                        }}
+              {visibleBatches.map((b) => {
+                const isActive = b.id === activeBatchId;
+                const doneCount = (b.images || []).filter((im) => im.status === 'done').length;
+                return (
+                  <div
+                    key={b.id}
+                    className={`rounded-xl border p-3 flex flex-wrap items-center justify-between gap-2 transition ${
+                      isActive
+                        ? isDark
+                          ? 'bg-indigo-500/15 border-indigo-400/70'
+                          : 'bg-indigo-50 border-indigo-400'
+                        : isDark
+                        ? 'bg-slate-950/60 border-slate-800 hover:border-slate-600'
+                        : 'bg-slate-50 border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <div
+                      className="flex-1 min-w-[200px] cursor-pointer"
+                      onClick={() => {
+                        onSelectBatch(b.id);
+                        onClose();
+                      }}
+                    >
+                      {editingId === b.id ? (
+                        <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            autoFocus
+                            value={editingTitle}
+                            onChange={(e) => setEditingTitle(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                onRenameBatch(b.id, editingTitle.trim() || b.title);
+                                setEditingId(null);
+                              } else if (e.key === 'Escape') setEditingId(null);
+                            }}
+                            className={`px-2 py-1 rounded border text-sm font-bold flex-1 ${
+                              isDark ? 'bg-slate-900 border-indigo-500' : 'bg-white border-indigo-500'
+                            }`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onRenameBatch(b.id, editingTitle.trim() || b.title);
+                              setEditingId(null);
+                            }}
+                            className="p-1 rounded bg-emerald-600 text-white cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          {b.pinned && <Pin className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
+                          <span className="font-bold text-sm truncate">{b.title}</span>
+                          {isActive && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-600 text-white">
+                              Đang mở
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      <div className="text-[11px] opacity-65 mt-0.5">
+                        {b.images?.length || 0} ảnh • {doneCount} đã dịch •{' '}
+                        {new Date(b.updatedAt || b.createdAt || Date.now()).toLocaleString('vi-VN')}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1">
+                      <select
+                        value={b.folderId || ''}
+                        onChange={(e) => onMoveBatchFolder(b.id, e.target.value || null)}
+                        className={`px-2 py-1 rounded-lg text-[11px] border outline-none cursor-pointer ${
+                          isDark ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-300'
+                        }`}
                       >
-                        <input
-                          type="text"
-                          autoFocus
-                          value={editingTitle}
-                          onChange={(e) => setEditingTitle(e.target.value)}
-                          className={`px-2 py-1 rounded-lg border text-sm flex-1 outline-none ${
-                            isDark ? 'bg-slate-900 border-slate-600' : 'bg-white border-slate-300'
-                          }`}
-                        />
-                        <button
-                          type="submit"
-                          className="px-2 py-1 rounded-lg bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
-                        >
-                          Lưu
-                        </button>
-                      </form>
-                    ) : (
+                        <option value="">Không thư mục</option>
+                        {(folders || []).map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.name}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => onTogglePinBatch(b.id)}
+                        className={`p-1.5 rounded-lg cursor-pointer ${
+                          b.pinned
+                            ? 'text-amber-400 bg-amber-500/15'
+                            : isDark
+                            ? 'hover:bg-slate-800'
+                            : 'hover:bg-slate-200'
+                        }`}
+                        title={b.pinned ? 'Bỏ ghim' : 'Ghim lên đầu'}
+                      >
+                        <Pin className="w-3.5 h-3.5" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => {
-                          onSelectBatch(b.id);
-                          onClose();
+                          setEditingId(b.id);
+                          setEditingTitle(b.title);
                         }}
-                        className="text-left w-full cursor-pointer"
+                        className={`p-1.5 rounded-lg cursor-pointer ${
+                          isDark ? 'hover:bg-slate-800' : 'hover:bg-slate-200'
+                        }`}
+                        title="Đổi tên đợt"
                       >
-                        <div className="flex items-center gap-1.5 font-bold text-sm truncate">
-                          {b.pinned && <Pin className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
-                          <span className="truncate">{b.title || 'Đợt dịch'}</span>
-                        </div>
-                        <div className="text-[11px] opacity-65 mt-0.5">
-                          {b.images?.length || 0} ảnh •{' '}
-                          {new Date(b.updatedAt || b.createdAt || Date.now()).toLocaleString(
-                            'vi-VN'
-                          )}
-                        </div>
+                        <Edit3 className="w-3.5 h-3.5" />
                       </button>
-                    )}
+                      <button
+                        type="button"
+                        onClick={() => onDeleteBatch(b.id)}
+                        className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/20 cursor-pointer"
+                        title="Xóa đợt khỏi lịch sử"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
-
-                  <div className="flex items-center gap-1">
-                    <select
-                      value={b.folderId || ''}
-                      onChange={(e) => onMoveBatchFolder(b.id, e.target.value || null)}
-                      className={`text-[11px] rounded-lg px-2 py-1 border outline-none ${
-                        isDark ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-300'
-                      }`}
-                      title="Chuyển thư mục"
-                    >
-                      <option value="">Chưa phân loại</option>
-                      {folders.map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {f.name}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => onTogglePinBatch(b.id)}
-                      className={`p-1.5 rounded-lg cursor-pointer ${
-                        b.pinned ? 'text-amber-400 bg-amber-500/15' : 'opacity-65 hover:opacity-100'
-                      }`}
-                      title={b.pinned ? 'Bỏ ghim' : 'Ghim lên đầu'}
-                    >
-                      <Pin className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingId(b.id);
-                        setEditingTitle(b.title || '');
-                      }}
-                      className="p-1.5 rounded-lg opacity-65 hover:opacity-100 cursor-pointer"
-                      title="Đổi tên đợt"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteBatch(b.id)}
-                      className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/15 cursor-pointer"
-                      title="Xóa đợt"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -3627,169 +5089,172 @@ function HistoryModal({
   );
 }
 
-// Cửa sổ nổi tra từ nhanh — NỀN ĐẶC 100%, kéo di chuyển, tự chỉnh kích cỡ, liên kết từ ly hợp
+// ============================================================================
+// 10. CỬA SỔ POPUP TRA CỨU TỪ VỰNG (NỀN ĐẶC 100%, GIẢI THÍCH TÁCH TỪ, RESIZE)
+// ============================================================================
+
 function VocabPopupWindow({
   popup,
-  entry,
-  pinned,
-  pos,
-  size,
+  liveEntry,
+  suggestedCompound,
   isDark,
-  isFixingVi,
-  onMove,
-  onResize,
-  onTogglePin,
-  onReset,
+  isLookingUp,
+  lookupError,
   onClose,
-  onCopyTerm,
+  onQuickLookup,
+  onSelectCompound,
+  onCopy,
 }) {
+  const [size, setSize] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEYS.popupSize) || 'null');
+      if (saved && saved.w >= 260 && saved.h >= 190) return saved;
+    } catch {}
+    return { w: 350, h: 310 };
+  });
+  const [pos, setPos] = useState({ x: 24, y: 24 });
   const dragRef = useRef(null);
 
-  if (!popup || !entry) return null;
+  useEffect(() => {
+    if (!popup) return;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
+    const pw = Math.min(size.w, vw - 16);
+    const ph = Math.min(size.h, vh - 16);
 
-  const isLinked = Array.isArray(entry.linked_parts) && entry.linked_parts.length >= 2;
-  const displayTerm = isLinked ? entry.linked_parts.join(' …… ') : entry.term;
-  const displayHanViet = hasHanChar(entry.han_viet)
-    ? isFixingVi
-      ? 'Đang chuẩn hóa sang Tiếng Việt...'
-      : '—'
-    : entry.han_viet || '—';
-  const displayPos = normalizePosToVi(entry.pos);
+    let x = (popup.rect?.left ?? vw / 2 - pw / 2) + (popup.rect?.width ?? 0) / 2 - pw / 2;
+    x = clamp(x, 8, Math.max(8, vw - pw - 8));
+
+    let y = (popup.rect?.bottom ?? vh / 2) + 10;
+    if (y + ph > vh - 12) {
+      const above = (popup.rect?.top ?? vh / 2) - ph - 10;
+      y = above >= 12 ? above : Math.max(12, vh - ph - 12);
+    }
+    setPos({ x, y });
+  }, [popup?.id]);
+
+  if (!popup) return null;
+
+  const entry = liveEntry || popup.entry || {};
+  const displayTerm = entry.word || entry.term || '';
+  const hasRealMeaning = !isPlaceholderMeaning(entry.meaning);
+  const missingDetails = isVocabEntryIncomplete(entry);
+  const cleanPos = normalizePosToVi(entry.type || entry.pos || '');
+  const cleanHv =
+    entry.han_viet && !hasHanChar(entry.han_viet) && entry.han_viet !== '—'
+      ? entry.han_viet
+      : '';
 
   const startMove = (e) => {
-    if (e.target.closest('button')) return;
+    if (e.button !== 0 || e.target.closest('button')) return;
     e.preventDefault();
     dragRef.current = {
       type: 'move',
-      startX: e.clientX,
-      startY: e.clientY,
-      origX: pos.x,
-      origY: pos.y,
+      sx: e.clientX,
+      sy: e.clientY,
+      ox: pos.x,
+      oy: pos.y,
     };
-    const onPointerMove = (ev) => {
-      if (!dragRef.current) return;
-      const nx = clamp(
-        dragRef.current.origX + (ev.clientX - dragRef.current.startX),
-        8,
-        Math.max(8, window.innerWidth - size.w - 8)
-      );
-      const ny = clamp(
-        dragRef.current.origY + (ev.clientY - dragRef.current.startY),
-        8,
-        Math.max(8, window.innerHeight - size.h - 8)
-      );
-      onMove({ x: nx, y: ny });
+    const onMove = (ev) => {
+      const st = dragRef.current;
+      if (!st) return;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      setPos({
+        x: clamp(st.ox + (ev.clientX - st.sx), 4, Math.max(4, vw - size.w - 4)),
+        y: clamp(st.oy + (ev.clientY - st.sy), 4, Math.max(4, vh - size.h - 4)),
+      });
     };
-    const onPointerUp = () => {
+    const onUp = () => {
       dragRef.current = null;
-      window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
     };
-    window.addEventListener('pointermove', onPointerMove);
-    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
   };
 
   const startResize = (e) => {
+    if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
     dragRef.current = {
       type: 'resize',
-      startX: e.clientX,
-      startY: e.clientY,
-      origW: size.w,
-      origH: size.h,
+      sx: e.clientX,
+      sy: e.clientY,
+      ow: size.w,
+      oh: size.h,
     };
-    const onPointerMove = (ev) => {
-      if (!dragRef.current) return;
-      const nw = clamp(
-        dragRef.current.origW + (ev.clientX - dragRef.current.startX),
-        260,
-        Math.min(640, window.innerWidth - 16)
-      );
-      const nh = clamp(
-        dragRef.current.origH + (ev.clientY - dragRef.current.startY),
-        220,
-        Math.min(540, window.innerHeight - 16)
-      );
-      onResize({ w: nw, h: nh });
+    const onMove = (ev) => {
+      const st = dragRef.current;
+      if (!st) return;
+      const next = {
+        w: clamp(st.ow + (ev.clientX - st.sx), 260, Math.min(600, window.innerWidth - 16)),
+        h: clamp(st.oh + (ev.clientY - st.sy), 190, Math.min(560, window.innerHeight - 24)),
+      };
+      setSize(next);
+      try {
+        localStorage.setItem(STORAGE_KEYS.popupSize, JSON.stringify(next));
+      } catch {}
     };
-    const onPointerUp = () => {
+    const onUp = () => {
       dragRef.current = null;
-      window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
     };
-    window.addEventListener('pointermove', onPointerMove);
-    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
   };
 
-  // Màu nền đặc 100% trực tiếp (chống trong suốt trên mọi phiên bản Tailwind)
-  const solidBoxStyle = isDark
-    ? { backgroundColor: '#0f172a', borderColor: '#6366f1', color: '#f1f5f9' }
-    : { backgroundColor: '#ffffff', borderColor: '#4f46e5', color: '#0f172a' };
-
-  const solidHeaderStyle = isDark
-    ? { backgroundColor: '#1e293b', borderBottomColor: '#334155', color: '#e2e8f0' }
-    : { backgroundColor: '#f1f5f9', borderBottomColor: '#cbd5e1', color: '#1e293b' };
-
-  const solidMeaningStyle = isDark
-    ? { backgroundColor: '#064e3b', borderColor: '#059669', color: '#ecfdf5' }
-    : { backgroundColor: '#ecfdf5', borderColor: '#10b981', color: '#064e3b' };
-
-  const solidPosStyle = isDark
-    ? { backgroundColor: '#1e293b', borderColor: '#475569', color: '#e2e8f0' }
-    : { backgroundColor: '#f1f5f9', borderColor: '#cbd5e1', color: '#1e293b' };
-
   return (
+    // [Bản vá QA #2] Dùng bg-slate-900 / bg-white đặc 100% (tương thích Tailwind v3 & v4)
     <div
       data-vocab-popup="true"
-      className="fixed z-40 rounded-2xl border-2 shadow-2xl flex flex-col overflow-hidden no-print"
+      className={`fixed z-[80] rounded-2xl border-2 shadow-2xl flex flex-col overflow-hidden no-print ${
+        isDark
+          ? 'bg-slate-900 border-indigo-400/70 text-slate-100'
+          : 'bg-white border-indigo-500 text-slate-900'
+      }`}
       style={{
         left: `${pos.x}px`,
         top: `${pos.y}px`,
-        width: `${size.w}px`,
-        minHeight: `${size.h}px`,
-        maxWidth: 'calc(100vw - 16px)',
-        maxHeight: 'calc(100vh - 16px)',
-        ...solidBoxStyle,
+        width: `${Math.min(size.w, typeof window !== 'undefined' ? window.innerWidth - 16 : size.w)}px`,
+        height: `${Math.min(size.h, typeof window !== 'undefined' ? window.innerHeight - 24 : size.h)}px`,
       }}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
     >
-      {/* Thanh tiêu đề kéo di chuyển */}
       <div
         onPointerDown={startMove}
-        onDoubleClick={onReset}
-        className="flex items-center justify-between gap-2 px-3 py-2 border-b select-none cursor-grab active:cursor-grabbing shrink-0"
-        style={solidHeaderStyle}
+        className={`flex items-center justify-between gap-2 px-3 py-2 border-b cursor-move select-none shrink-0 ${
+          isDark
+            ? 'bg-indigo-950/70 border-indigo-500/30'
+            : 'bg-indigo-50 border-indigo-200'
+        }`}
       >
-        <div className="flex items-center gap-1.5 text-xs font-bold min-w-0">
-          <Move className="w-3.5 h-3.5 opacity-60 shrink-0" />
-          <BookOpen className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-          <span className="truncate text-indigo-400">
-            {isLinked ? 'Từ ly hợp / Cặp liên kết' : 'Tra từ nhanh'}
+        <div className="flex items-center gap-1.5 min-w-0">
+          <Move className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+          <span className="text-xs font-bold tracking-wide text-indigo-400 truncate">
+            {entry.isLinked ? 'Cụm từ liên kết / Ly hợp' : 'Tra cứu từ vựng'}
           </span>
         </div>
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
-            onClick={onTogglePin}
-            className={`p-1 rounded-lg cursor-pointer ${
-              pinned ? 'bg-amber-500 text-slate-950' : 'opacity-70 hover:opacity-100'
-            }`}
-            title={pinned ? 'Bỏ ghim vị trí mở khung' : 'Ghim cố định vị trí mở khung'}
+            onClick={() =>
+              onCopy?.(
+                `${displayTerm}${entry.baseForm && entry.baseForm !== displayTerm ? ` [Gốc: ${entry.baseForm}]` : ''} (${entry.pinyin || ''})${cleanHv ? ` • Hán-Việt: ${cleanHv}` : ''} — ${entry.meaning || ''}`
+              )
+            }
+            className="p-1 rounded-lg hover:bg-indigo-500/20 cursor-pointer"
+            title="Sao chép thông tin từ"
           >
-            <Pin className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={onReset}
-            className="p-1 rounded-lg opacity-70 hover:opacity-100 cursor-pointer"
-            title="Đặt lại kích thước mặc định"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
+            <Copy className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-lg opacity-70 hover:opacity-100 hover:text-rose-400 cursor-pointer"
+            className="p-1 rounded-lg hover:bg-rose-500/20 hover:text-rose-400 cursor-pointer"
             title="Đóng (Esc)"
           >
             <X className="w-3.5 h-3.5" />
@@ -3797,616 +5262,889 @@ function VocabPopupWindow({
         </div>
       </div>
 
-      {/* Nội dung tra từ */}
-      <div className="p-3.5 space-y-3 overflow-y-auto flex-1">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <div
-              className="text-2xl font-extrabold leading-tight tracking-wide break-words"
-              style={{ color: isDark ? '#a5b4fc' : '#3730a3' }}
-            >
-              {displayTerm}
-            </div>
-            {isLinked && (
-              <div className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-purple-600 text-white">
-                <Link2 className="w-3 h-3" />
-                {entry.linked_parts.join(' → ')}
+      <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5">
+        <div className="flex items-baseline justify-between gap-2 flex-wrap">
+          <span className="text-2xl font-extrabold font-serif tracking-wide">
+            {displayTerm}
+          </span>
+          <span
+            className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+              entry.isLinked
+                ? isDark
+                  ? 'bg-purple-500/25 text-purple-200 border border-purple-400/40'
+                  : 'bg-purple-100 text-purple-800 border border-purple-300'
+                : isDark
+                ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-400/30'
+                : 'bg-indigo-100 text-indigo-800 border border-indigo-200'
+            }`}
+          >
+            {cleanPos}
+          </span>
+        </div>
+
+        {/* [Bản vá QA #3] Hiển thị rõ dạng gốc liền & giải thích cách tách từ cho động từ ly hợp */}
+        {entry.sepNote && (
+          <div
+            className={`rounded-xl px-3 py-2 text-[11px] leading-relaxed border ${
+              isDark
+                ? 'bg-purple-500/10 border-purple-400/30 text-purple-200'
+                : 'bg-purple-50 border-purple-200 text-purple-900'
+            }`}
+          >
+            {entry.baseForm && (
+              <div className="font-bold mb-0.5">
+                Dạng gốc: <span className="font-serif text-sm">{entry.baseForm}</span>
               </div>
             )}
+            {entry.sepNote}
           </div>
+        )}
+
+        {suggestedCompound &&
+          normalizeVocabKey(suggestedCompound.term) !== normalizeVocabKey(displayTerm) && (
+            <button
+              type="button"
+              onClick={() => onSelectCompound?.(suggestedCompound)}
+              className={`w-full text-left px-2.5 py-1.5 rounded-xl border text-[11px] flex items-center justify-between gap-2 cursor-pointer transition ${
+                isDark
+                  ? 'bg-sky-500/10 border-sky-400/30 text-sky-200 hover:bg-sky-500/20'
+                  : 'bg-sky-50 border-sky-300 text-sky-900 hover:bg-sky-100'
+              }`}
+            >
+              <span className="truncate">
+                Thuộc từ ghép:{' '}
+                <strong className="font-serif text-xs">{suggestedCompound.term}</strong> —{' '}
+                {suggestedCompound.meaning}
+              </span>
+              <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+            </button>
+          )}
+
+        <div className="grid grid-cols-2 gap-2 text-xs">
+          <div className={`rounded-xl px-2.5 py-1.5 ${isDark ? 'bg-slate-800/80' : 'bg-slate-100'}`}>
+            <div className="text-[10px] uppercase tracking-wider opacity-60 font-bold">Pinyin</div>
+            <div className="font-mono font-bold text-indigo-400 mt-0.5 break-words">
+              {entry.pinyin || (isLookingUp ? 'Đang tải...' : '—')}
+            </div>
+          </div>
+          <div className={`rounded-xl px-2.5 py-1.5 ${isDark ? 'bg-slate-800/80' : 'bg-slate-100'}`}>
+            <div className="text-[10px] uppercase tracking-wider opacity-60 font-bold">Hán-Việt</div>
+            <div className={`font-bold mt-0.5 break-words ${isDark ? 'text-amber-300' : 'text-amber-700'}`}>
+              {cleanHv || (isLookingUp ? 'Đang tải...' : '—')}
+            </div>
+          </div>
+        </div>
+
+        <div
+          className={`rounded-xl px-3 py-2 text-sm leading-relaxed ${
+            isDark
+              ? 'bg-emerald-500/10 border border-emerald-500/25'
+              : 'bg-emerald-50 border border-emerald-200'
+          }`}
+        >
+          <div className="text-[10px] uppercase tracking-wider font-bold text-emerald-500 mb-0.5">
+            Nghĩa trong ngữ cảnh
+          </div>
+          {isLookingUp ? (
+            <div className="flex items-center gap-2 text-xs opacity-85 py-1">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-400" />
+              Đang tra nhanh từ “{displayTerm}” theo ngữ cảnh...
+            </div>
+          ) : hasRealMeaning ? (
+            <div className="font-medium break-words">{entry.meaning}</div>
+          ) : (
+            <div className="text-xs opacity-85 italic">
+              Chưa có nghĩa chi tiết cho từ này trong dữ liệu ban đầu. Hãy bấm nút{' '}
+              <strong>Tra nhanh từ này</strong> bên dưới.
+            </div>
+          )}
+        </div>
+
+        {lookupError && !isLookingUp && (
+          <div className="rounded-xl px-2.5 py-1.5 text-[11px] bg-rose-500/15 border border-rose-500/40 text-rose-300">
+            {lookupError}
+          </div>
+        )}
+
+        <div className="flex items-center gap-2 pt-0.5">
           <button
             type="button"
-            onClick={() => onCopyTerm(displayTerm)}
-            className="p-1.5 rounded-lg border opacity-80 hover:opacity-100 cursor-pointer shrink-0"
-            style={solidPosStyle}
-            title="Sao chép từ"
+            disabled={isLookingUp}
+            onClick={() => onQuickLookup?.(displayTerm, popup.contextSentence || '', true)}
+            className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer transition disabled:opacity-60 ${
+              missingDetails || !hasRealMeaning
+                ? 'flex-1 bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm'
+                : isDark
+                ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
+                : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300'
+            }`}
           >
-            <Copy className="w-3.5 h-3.5" />
+            {isLookingUp ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5" />
+            )}
+            {missingDetails || !hasRealMeaning ? 'Tra nhanh từ này' : 'Tra lại từ này'}
           </button>
         </div>
 
-        <div className="grid grid-cols-[82px_1fr] gap-y-2 gap-x-2 text-sm items-center">
-          <span className="text-[11px] font-bold uppercase tracking-wider opacity-65">Pinyin</span>
-          <span
-            className="font-semibold select-text"
-            style={{ color: isDark ? '#7dd3fc' : '#0369a1' }}
-          >
-            {entry.pinyin || '—'}
-          </span>
-
-          <span className="text-[11px] font-bold uppercase tracking-wider opacity-65">Hán-Việt</span>
-          <span className="font-bold select-text">{displayHanViet}</span>
-
-          <span className="text-[11px] font-bold uppercase tracking-wider opacity-65">Từ loại</span>
-          <div>
-            <span
-              className="inline-flex px-2.5 py-0.5 rounded-md border text-xs font-semibold"
-              style={solidPosStyle}
-            >
-              {displayPos}
-            </span>
-          </div>
-        </div>
-
-        <div className="rounded-xl border p-3 space-y-1" style={solidMeaningStyle}>
-          <div
-            className="text-[10px] font-bold uppercase tracking-wider"
-            style={{ color: isDark ? '#6ee7b7' : '#047857' }}
-          >
-            Nghĩa trong ngữ cảnh
-          </div>
-          <div className="text-sm font-semibold leading-snug select-text">
-            {entry.meaning || 'Chưa có nghĩa.'}
-          </div>
-        </div>
+        {entry.isLinked && (
+          <p className="text-[11px] opacity-70 flex items-start gap-1.5 leading-snug">
+            <Link2 className="w-3.5 h-3.5 mt-0.5 shrink-0 text-purple-400" />
+            Các mảnh của cụm này đang được gạch chân nét đứt tím; bấm vào mảnh nào cũng sẽ mở cùng nghĩa đầy đủ.
+          </p>
+        )}
       </div>
 
-      {/* Tay nắm kéo chỉnh kích thước góc dưới phải */}
       <div
         onPointerDown={startResize}
-        className="absolute bottom-0 right-0 w-5 h-5 cursor-nwse-resize flex items-end justify-end p-1 touch-none"
-        title="Kéo để thay đổi kích thước khung"
+        className="w-4 h-4 absolute right-0.5 bottom-0.5 cursor-nwse-resize flex items-end justify-end p-0.5 opacity-50 hover:opacity-100"
+        title="Kéo để thay đổi kích thước ô popup"
       >
-        <svg viewBox="0 0 12 12" className="w-3 h-3 opacity-55">
-          <path d="M11 2L2 11M11 6L6 11M11 10L10 11" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-        </svg>
+        <div className="w-2.5 h-2.5 border-r-2 border-b-2 border-indigo-400 rounded-br-sm" />
       </div>
     </div>
   );
 }
 
 // ============================================================================
-// 10. KHỐI HIỂN THỊ "VĂN BẢN PHỒN THỂ GỐC & ĐỐI CHIẾU" (TÍCH HỢP TRA TỪ & LIÊN KẾT)
+// 11. PHẦN HIỂN THỊ VĂN BẢN PHỒN THỂ GỐC & ĐỐI CHIẾU
 // ============================================================================
 
 function SectionOneDisplay({
-  imageId,
-  imageLabel,
   rawText,
   translation,
-  showPinyin,
-  pinyinDisplay,
-  showTranslation,
-  layoutMode,
-  fontSize,
+  settings,
   isDark,
-  stickyToolbar,
-  stickyTopOffset,
-  isScrolled,
-  isMultiView,
-  activeLinkedGroupKey,
-  onTogglePinyin,
-  onChangePinyinDisplay,
-  onToggleTranslation,
-  onChangeLayoutMode,
-  onCopyRaw,
-  onCopyText,
+  activeVocabTerm,
+  linkedHoverGroup,
+  setLinkedHoverGroup,
   onOpenVocab,
-  isFixingPinyin,
-  isFixingVocab,
-  isFixingVi,
-  onFixPinyin,
-  onFixVocab,
-  onFixVocabVi,
+  onPatchMissingVocab,
+  onPatchMissingPinyin,
+  onCompleteMissingTranslation,
+  isCompletingTranslation,
+  isPatchingVocab,
+  isPatchingPinyin,
+  completeness,
+  pinyinData,
+  vocabCoverage,
+  vocabTruncated,
 }) {
+  const showPinyin = settings.showPinyin;
+  const pinyinDisplay = settings.pinyinDisplay || 'line';
+  const showTranslation = settings.showTranslation;
+  const fontSize = clamp(settings.fontSize || 26, 14, 34);
+  const layoutMode = settings.layoutMode || 'auto';
+
   const vocabList = useMemo(
     () => normalizeVocabList(translation?.vocabulary_breakdown || []),
     [translation?.vocabulary_breakdown]
   );
 
-  // Tách danh sách từ liên kết (từ AI + từ điển nội bộ) và từ đơn/ghép
-  const linkedVocabList = useMemo(
-    () => vocabList.filter((v) => Array.isArray(v.linked_parts) && v.linked_parts.length >= 2),
-    [vocabList]
-  );
-
-  const singleVocabSorted = useMemo(
-    () =>
-      vocabList
-        .filter((v) => !Array.isArray(v.linked_parts) || v.linked_parts.length < 2)
-        .sort((a, b) => b.term.length - a.term.length),
-    [vocabList]
-  );
+  const singleVocabSorted = useMemo(() => {
+    return vocabList
+      .filter((v) => !extractLinkedParts(v.term).length && (!v.linked_parts || v.linked_parts.length < 2))
+      .sort((a, b) => Array.from(normalizeVocabKey(b.term)).length - Array.from(normalizeVocabKey(a.term)).length);
+  }, [vocabList]);
 
   const singleVocabMap = useMemo(() => {
     const m = new Map();
-    for (const v of singleVocabSorted) m.set(v.term, v);
+    for (const v of singleVocabSorted) {
+      const nk = normalizeVocabKey(v.term);
+      if (nk && !m.has(nk)) m.set(nk, v);
+    }
     return m;
   }, [singleVocabSorted]);
 
-  const pinyinData = useMemo(
-    () => buildContextualPinyinData(rawText, translation),
-    [rawText, translation]
-  );
+  const linkedPatterns = useMemo(() => {
+    const list = [];
+    const seen = new Set();
 
-  const vocabCoverage = useMemo(
-    () => computeVocabCoverage(rawText, vocabList),
-    [rawText, vocabList]
-  );
+    const pushPat = (pat) => {
+      if (!pat || !pat.p1 || !pat.p2) return;
+      const key = `${normalizeVocabKey(pat.p1)}||${normalizeVocabKey(pat.p2)}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      list.push(pat);
+    };
 
-  const viFixCount = useMemo(
-    () => vocabList.filter((v) => isVocabNeedingViFix(v)).length,
-    [vocabList]
-  );
+    for (const v of vocabList) {
+      const parts = v.linked_parts?.length >= 2 ? v.linked_parts : extractLinkedParts(v.term);
+      if (parts.length >= 2) {
+        const isCorr = Array.from(parts[0]).length >= 2 || /liên|cặp|liên kết/i.test(v.pos || v.type || '');
+        pushPat({
+          groupKey: `ai_${normalizeVocabKey(parts[0])}_${normalizeVocabKey(parts[1])}`,
+          p1: parts[0],
+          p2: parts[1],
+          term: v.term || `${parts[0]}……${parts[1]}`,
+          pinyin: v.pinyin || '',
+          han_viet: v.han_viet || '',
+          pos: v.type || v.pos || (isCorr ? 'Cặp từ liên kết' : 'Động từ ly hợp'),
+          meaning: v.meaning || '',
+          example: v.example || '',
+          maxGap: isCorr ? 60 : 12,
+        });
+      }
+    }
 
-  // Xây dựng cấu trúc khối bố cục giống ảnh gốc
+    // [Bản vá QA #3] Sử dụng ALL_SEPARABLE_VERBS gồm cả 打電話, 開玩笑, 發脾氣
+    for (const sv of ALL_SEPARABLE_VERBS) {
+      pushPat({
+        groupKey: `sep_${sv.p1}_${sv.p2}`,
+        p1: sv.p1,
+        p2: sv.p2,
+        term: `${sv.p1}……${sv.p2}`,
+        pinyin: sv.pinyin,
+        han_viet: sv.hv,
+        pos: 'Động từ ly hợp',
+        meaning: sv.vi,
+        example: '',
+        maxGap: 12,
+      });
+    }
+
+    for (const cp of BUILT_IN_CORRELATIVE_PAIRS) {
+      pushPat({
+        groupKey: `cor_${cp.p1}_${cp.p2}`,
+        p1: cp.p1,
+        p2: cp.p2,
+        term: `${cp.p1}……${cp.p2}`,
+        pinyin: cp.pinyin,
+        han_viet: cp.hv,
+        pos: 'Cặp từ liên kết',
+        meaning: cp.vi,
+        example: '',
+        maxGap: 60,
+      });
+    }
+
+    return list;
+  }, [vocabList]);
+
   const blocks = useMemo(() => {
+    const parsed = parseStructuredBlocks(rawText);
     if (layoutMode === 'raw') {
-      return [{ type: 'paragraph', text: rawText || '' }];
+      return String(rawText || '')
+        .split(/\n{2,}/)
+        .map((t) => t.trim())
+        .filter(Boolean)
+        .map((txt) => ({ type: 'paragraph', text: txt }));
     }
-    const aiBlocks = translation?.layout_blocks;
-    if (layoutMode === 'auto' && Array.isArray(aiBlocks) && aiBlocks.length > 0) {
-      return aiBlocks;
-    }
-    return parseStructuredBlocks(rawText || '');
+    if (parsed.length > 0) return parsed;
+    return translation?.layout_blocks || [];
   }, [rawText, translation?.layout_blocks, layoutMode]);
 
-  // Xây dựng bản đồ vị trí cặp từ liên kết (放……假, 上……班, 因為……所以) theo từng câu (scopeId)
-  const buildLinkedOccurrencesForScope = useCallback(
-    (text, scopeKey) => {
-      const occurrences = new Map(); // charIndex -> { len, entry, groupKey }
-      if (!text) return occurrences;
-
-      const occupied = new Set();
-
-      // Đánh dấu trước các từ ghép 2+ chữ thuộc từ điển bảo vệ hoặc bảng từ vựng để không bị cắt nhầm
-      const markCompoundGuards = () => {
-        for (let i = 0; i < text.length; i += 1) {
-          for (let len = Math.min(6, text.length - i); len >= 2; len -= 1) {
-            const sub = text.slice(i, i + len);
-            if (COMPOUND_GUARD_WORDS.has(sub)) {
-              for (let j = i; j < i + len; j += 1) occupied.add(j);
-              break;
-            }
-          }
-        }
-        // Các từ ghép 2+ chữ trong bảng từ vựng (không phải dạng liên kết)
-        for (const v of singleVocabSorted) {
-          if (v.term.length < 2) continue;
-          let pos = text.indexOf(v.term);
-          while (pos !== -1) {
-            for (let j = pos; j < pos + v.term.length; j += 1) occupied.add(j);
-            pos = text.indexOf(v.term, pos + v.term.length);
-          }
-        }
-      };
-
-      markCompoundGuards();
-
-      // Hàm thử khớp 1 mẫu liên kết (p1, p2) trong đoạn text
-      const tryLinkPair = (p1, p2, entry, maxGap, stopAtComma) => {
-        if (!p1 || !p2) return;
-        const stopRe = stopAtComma ? /[，,、。？！；：\n]/ : /[。？！；\n]/;
-        let searchFrom = 0;
-
-        while (searchFrom < text.length) {
-          const i1 = text.indexOf(p1, searchFrom);
-          if (i1 === -1) break;
-          searchFrom = i1 + p1.length;
-
-          // Kiểm tra p1 có bị dính trong từ ghép bảo vệ không
-          let blocked1 = false;
-          for (let k = i1; k < i1 + p1.length; k += 1) {
-            if (occurrences.has(k) || (p1.length === 1 && occupied.has(k))) {
-              blocked1 = true;
-              break;
-            }
-          }
-          if (blocked1) continue;
-
-          // Tìm p2 sau p1 trong cùng vế/câu
-          let i2 = -1;
-          let scan = i1 + p1.length;
-          while (scan < text.length) {
-            if (stopRe.test(text[scan])) break;
-            if (scan - (i1 + p1.length) > maxGap) break;
-            if (text.startsWith(p2, scan)) {
-              let blocked2 = false;
-              for (let k = scan; k < scan + p2.length; k += 1) {
-                if (occurrences.has(k) || (p2.length === 1 && occupied.has(k))) {
-                  blocked2 = true;
-                  break;
-                }
-              }
-              if (!blocked2) {
-                i2 = scan;
-                break;
-              }
-            }
-            scan += 1;
-          }
-
-          if (i2 !== -1) {
-            const groupKey = `${scopeKey}__${p1}_${p2}_${i1}_${i2}`;
-            occurrences.set(i1, { len: p1.length, entry, groupKey });
-            for (let k = i1 + 1; k < i1 + p1.length; k += 1) {
-              occurrences.set(k, { skip: true, groupKey });
-            }
-            occurrences.set(i2, { len: p2.length, entry, groupKey });
-            for (let k = i2 + 1; k < i2 + p2.length; k += 1) {
-              occurrences.set(k, { skip: true, groupKey });
-            }
-            searchFrom = i2 + p2.length;
-          }
-        }
-      };
-
-      // 1. Ưu tiên mẫu liên kết do AI trả về
-      for (const lv of linkedVocabList) {
-        const parts = lv.linked_parts;
-        if (parts.length === 2) {
-          const isCorr = parts[0].length >= 2 || parts[1].length >= 2;
-          tryLinkPair(parts[0], parts[1], lv, isCorr ? 28 : 12, !isCorr);
-        }
+  const isInsideCompoundGuard = (text, idx, partLen) => {
+    for (let start = Math.max(0, idx - 2); start <= idx; start += 1) {
+      for (let len = 2; len <= 4; len += 1) {
+        const end = start + len;
+        if (end <= idx + partLen - 1 || end > text.length) continue;
+        if (end < idx + partLen && start === idx) continue;
+        const sub = text.slice(start, end);
+        if (sub.length > partLen && COMPOUND_GUARD_WORDS.has(sub)) return true;
       }
-
-      // 2. Bổ sung tự động từ từ điển từ ly hợp nội bộ (fix 放……假, 上……班, 唱……歌 ngay trên đợt cũ)
-      for (const sv of BUILT_IN_SEPARABLE_VERBS) {
-        const existingLinked = linkedVocabList.find(
-          (v) => v.linked_parts[0] === sv.p1 && v.linked_parts[1] === sv.p2
-        );
-        const singleFirst = singleVocabMap.get(sv.p1);
-        const fallbackEntry = existingLinked || {
-          term: `${sv.p1}……${sv.p2}`,
-          pinyin: sv.pinyin,
-          han_viet: sv.hv,
-          pos: 'Động từ ly hợp',
-          meaning: singleFirst?.meaning && singleFirst.meaning.length > 2 ? singleFirst.meaning : sv.vi,
-          linked_parts: [sv.p1, sv.p2],
-        };
-        tryLinkPair(sv.p1, sv.p2, fallbackEntry, 12, true);
-      }
-
-      // 3. Bổ sung tự động cặp liên từ phổ biến (因為……所以, 一……就, ...)
-      for (const cp of BUILT_IN_CORRELATIVE_PAIRS) {
-        const existingLinked = linkedVocabList.find(
-          (v) => v.linked_parts[0] === cp.p1 && v.linked_parts[1] === cp.p2
-        );
-        const fallbackEntry = existingLinked || {
-          term: `${cp.p1}……${cp.p2}`,
-          pinyin: cp.pinyin,
-          han_viet: cp.hv,
-          pos: 'Cặp từ liên kết',
-          meaning: cp.vi,
-          linked_parts: [cp.p1, cp.p2],
-        };
-        tryLinkPair(cp.p1, cp.p2, fallbackEntry, 32, false);
-      }
-
-      return occurrences;
-    },
-    [linkedVocabList, singleVocabSorted, singleVocabMap]
-  );
-
-  const handleWordClick = (e, token) => {
-    // Không bật khung tra từ nếu người dùng đang quét chuột chọn văn bản để copy
-    const sel = window.getSelection?.();
-    if (sel && String(sel.toString() || '').trim().length > 0) return;
-
-    e.stopPropagation();
-    const rect = e.currentTarget.getBoundingClientRect();
-    onOpenVocab({
-      imageId,
-      entry: token.entry,
-      linkedGroupKey: token.groupKey || null,
-      anchorRect: {
-        left: rect.left,
-        top: rect.top,
-        right: rect.right,
-        bottom: rect.bottom,
-      },
-    });
+    }
+    return false;
   };
 
-  // Hiển thị 1 dòng chữ Phồn thể tương tác (kèm dòng Pinyin riêng dễ copy HOẶC Ruby trên chữ)
-  const renderInteractiveLine = (lineText, scopeKey, knownLinePinyin = '') => {
+  // [Bản vá QA #3] Ngắt mệnh đề ở dấu phẩy/chấm câu, chọn p1 gần p2 nhất, hỗ trợ lặp AA-B (幫幫忙/聊聊天),
+  // và cho phép 早飯/暑假 khi phía trước có trợ từ động thái/số lượng
+  const buildLinkedOccurrencesForScope = (scopeText) => {
+    const occs = [];
+    const adjacentPairs = [];
+    const text = String(scopeText || '');
+    if (!text) return { occs, adjacentPairs };
+    const usedRanges = [];
+    const overlaps = (s, e) => usedRanges.some(([a, b]) => s < b && e > a);
+
+    const isHardBreak = (between, maxGap) =>
+      maxGap <= 15 ? /[。？！；，,、\n]/.test(between) : /\n/.test(between);
+
+    // Lượt 1: Dạng lặp động từ ly hợp AA-B (VD: 幫幫忙, 聊聊天, 散散步)
+    for (const pat of linkedPatterns) {
+      if (pat.p1.length === 1 && pat.maxGap <= 15) {
+        const dup = `${pat.p1}${pat.p1}${pat.p2}`;
+        let dFrom = 0;
+        while ((dFrom = text.indexOf(dup, dFrom)) !== -1) {
+          if (!overlaps(dFrom, dFrom + dup.length)) {
+            const baseForm = `${pat.p1}${pat.p2}`;
+            const entry = {
+              word: baseForm,
+              term: baseForm,
+              baseForm,
+              sepNote: `Dạng lặp động từ ly hợp (AA-B): "${dup}" từ dạng gốc "${baseForm}".`,
+              pinyin: pat.pinyin,
+              han_viet: pat.han_viet,
+              pos: pat.pos,
+              type: pat.pos,
+              meaning: pat.meaning,
+              example: pat.example || '',
+              isLinked: true,
+            };
+            adjacentPairs.push({ start: dFrom, len: dup.length, entry });
+            usedRanges.push([dFrom, dFrom + dup.length]);
+          }
+          dFrom += dup.length;
+        }
+      }
+    }
+
+    // Lượt 2: Duyệt theo vị trí p2 trước, chọn p1 GẦN p2 NHẤT trong cùng mệnh đề
+    for (const pat of linkedPatterns) {
+      let p2From = 0;
+      while (p2From < text.length) {
+        const i2 = text.indexOf(pat.p2, p2From);
+        if (i2 === -1) break;
+        p2From = i2 + 1;
+        if (overlaps(i2, i2 + pat.p2.length)) continue;
+
+        const prefixBeforeP2 = text.slice(Math.max(0, i2 - pat.maxGap - pat.p1.length), i2);
+        const hasAspectOrMeasure = /[了過著個次頓場張天點小時分位句段下]/.test(prefixBeforeP2);
+        if (
+          pat.p2.length === 1 &&
+          !hasAspectOrMeasure &&
+          isInsideCompoundGuard(text, i2, pat.p2.length)
+        ) {
+          continue;
+        }
+
+        const minStart = Math.max(0, i2 - pat.maxGap - pat.p1.length);
+        let searchEnd = i2 - pat.p1.length;
+        let matchedI1 = -1;
+
+        while (searchEnd >= minStart) {
+          const candI1 = text.lastIndexOf(pat.p1, searchEnd);
+          if (candI1 === -1 || candI1 < minStart) break;
+          const end1 = candI1 + pat.p1.length;
+          const between = text.slice(end1, i2);
+          if (isHardBreak(between, pat.maxGap)) break;
+
+          if (
+            overlaps(candI1, end1) ||
+            (pat.p1.length === 1 && isInsideCompoundGuard(text, candI1, pat.p1.length))
+          ) {
+            searchEnd = candI1 - 1;
+            continue;
+          }
+          matchedI1 = candI1;
+          break;
+        }
+
+        if (matchedI1 === -1) continue;
+        const end1 = matchedI1 + pat.p1.length;
+        const between = text.slice(end1, i2);
+        const baseForm = `${pat.p1}${pat.p2}`;
+        const instanceId = `${pat.groupKey}_${matchedI1}_${i2}`;
+        const sepNote =
+          pat.maxGap <= 15
+            ? `Động từ ly hợp tách rời: "${pat.p1} [${between}] ${pat.p2}". Dạng gốc là "${baseForm}" — không đặt tân ngữ/trợ từ "了/過" ra sau "${baseForm}".`
+            : `Cặp từ liên kết: "${pat.p1} ... ${pat.p2}" nối hai vế câu.`;
+
+        const entry = {
+          word: `${pat.p1}……${pat.p2}`,
+          term: `${pat.p1}……${pat.p2}`,
+          baseForm,
+          sepNote,
+          pinyin: pat.pinyin,
+          han_viet: pat.han_viet,
+          pos: pat.pos,
+          type: pat.pos,
+          meaning: pat.meaning,
+          example: pat.example || '',
+          isLinked: true,
+          linkedGroup: instanceId,
+        };
+
+        if (end1 === i2) {
+          adjacentPairs.push({
+            start: matchedI1,
+            len: baseForm.length,
+            entry: {
+              ...entry,
+              word: baseForm,
+              term: baseForm,
+              pinyin: (pat.pinyin || '').replace(/\s*\.\.\.\s*/g, ' ').trim(),
+              han_viet: (pat.han_viet || '').replace(/\s*\.\.\.\s*/g, ' ').trim(),
+              isLinked: false,
+              sepNote:
+                pat.maxGap <= 15
+                  ? `Động từ ly hợp dạng gốc "${baseForm}" (có thể tách chèn trợ từ/số lượng giữa "${pat.p1}" và "${pat.p2}").`
+                  : '',
+            },
+          });
+          usedRanges.push([matchedI1, i2 + pat.p2.length]);
+        } else {
+          occs.push({ start: matchedI1, len: pat.p1.length, entry, groupId: instanceId });
+          occs.push({ start: i2, len: pat.p2.length, entry, groupId: instanceId });
+          usedRanges.push([matchedI1, end1], [i2, i2 + pat.p2.length]);
+        }
+      }
+    }
+
+    return { occs, adjacentPairs };
+  };
+
+  // [Bản vá QA #2] Duyệt token theo mảng code point (Array.from) kèm ánh xạ UTF-16 chính xác,
+  // dùng IS_PUNCT_CHAR_RE (không cờ /g) và gắn data-vocab-token="true"
+  const renderInteractiveLine = (
+    lineText,
+    { knownLinePinyin = '', forceInlinePinyin = null, isShortOption = false } = {}
+  ) => {
     const clean = String(lineText || '');
-    if (!clean.trim()) return null;
+    if (!clean) return null;
 
-    const hanSyllables = pinyinData.getPinyinForLine(clean, knownLinePinyin);
-    const linkedOccs = buildLinkedOccurrencesForScope(clean, scopeKey);
+    const effectiveShowPinyin = forceInlinePinyin !== null ? forceInlinePinyin : showPinyin;
+    const isRuby = effectiveShowPinyin && pinyinDisplay === 'ruby';
+    const isLineMode = effectiveShowPinyin && pinyinDisplay !== 'ruby';
 
-    // Tokenize dòng thành các mảnh: từ liên kết / từ ghép / chữ đơn / ký tự thường
+    const hanPinyins = effectiveShowPinyin
+      ? pinyinData.getPinyinForLine(clean, knownLinePinyin)
+      : [];
+
+    const selectablePinyin = isLineMode
+      ? buildSelectablePinyinLine(clean, knownLinePinyin, pinyinData.getPinyinForLine)
+      : '';
+
+    const { occs: linkedOccs, adjacentPairs } = buildLinkedOccurrencesForScope(clean);
+    const linkedByStart = new Map();
+    for (const o of linkedOccs) linkedByStart.set(o.start, o);
+    const adjacentByStart = new Map();
+    for (const ap of adjacentPairs) adjacentByStart.set(ap.start, ap);
+
+    const charEntries = [];
+    {
+      let utf16Pos = 0;
+      for (const ch of clean) {
+        charEntries.push({ ch, start: utf16Pos, end: utf16Pos + ch.length });
+        utf16Pos += ch.length;
+      }
+    }
+
+    const trimmedStr = clean.trim();
+    const trimmedHanLen = countHanChars(trimmedStr);
+    const isWholeShortWord =
+      isShortOption &&
+      trimmedHanLen >= 2 &&
+      trimmedHanLen <= 4 &&
+      trimmedHanLen === Array.from(trimmedStr).length;
+    const wholeShortWordEntry = isWholeShortWord
+      ? lookupVocabEntry(trimmedStr, vocabList)
+      : null;
+
     const tokens = [];
-    let i = 0;
-    let hanCursor = 0;
+    let ci = 0;
+    let hIdx = 0;
+    const consumeHanPinyins = (str) => {
+      const arr = [];
+      for (const ch of Array.from(str)) {
+        if (isHanChar(ch)) {
+          arr.push(hanPinyins[hIdx] || '');
+          hIdx += 1;
+        } else {
+          arr.push('');
+        }
+      }
+      return arr;
+    };
 
-    while (i < clean.length) {
-      const occ = linkedOccs.get(i);
-      if (occ && !occ.skip) {
-        const txt = clean.slice(i, i + occ.len);
-        const hCount = Array.from(txt).filter(isHanChar).length;
-        const syls = hanSyllables.slice(hanCursor, hanCursor + hCount);
-        hanCursor += hCount;
+    const advancePastUtf16 = (fromCi, targetUtf16End) => {
+      let nextCi = fromCi;
+      while (nextCi < charEntries.length && charEntries[nextCi].start < targetUtf16End) {
+        nextCi += 1;
+      }
+      return nextCi > fromCi ? nextCi : fromCi + 1;
+    };
+
+    while (ci < charEntries.length) {
+      const utf16Start = charEntries[ci].start;
+
+      const lo = linkedByStart.get(utf16Start);
+      if (lo) {
+        const txt = clean.slice(utf16Start, utf16Start + lo.len);
         tokens.push({
           kind: 'linked',
           text: txt,
-          syllables: syls,
-          entry: occ.entry,
-          groupKey: occ.groupKey,
+          pinyins: consumeHanPinyins(txt),
+          entry: lo.entry,
+          groupId: lo.groupId,
         });
-        i += occ.len;
+        ci = advancePastUtf16(ci, utf16Start + lo.len);
         continue;
       }
 
-      // Thử khớp từ ghép 2+ chữ trong bảng từ vựng
-      let matchedWord = null;
-      for (const v of singleVocabSorted) {
-        if (v.term.length < 2) continue;
-        if (clean.startsWith(v.term, i)) {
-          // Đảm bảo không nuốt mất ký tự bắt đầu của từ ly hợp
-          let overlapLinked = false;
-          for (let k = i; k < i + v.term.length; k += 1) {
-            if (linkedOccs.has(k)) {
-              overlapLinked = true;
-              break;
-            }
-          }
-          if (!overlapLinked) {
-            matchedWord = v;
-            break;
-          }
+      const ap = adjacentByStart.get(utf16Start);
+      if (ap) {
+        const txt = clean.slice(utf16Start, utf16Start + ap.len);
+        const aiOverride = singleVocabMap.get(normalizeVocabKey(txt));
+        const mergedEntry =
+          aiOverride && !isPlaceholderMeaning(aiOverride.meaning)
+            ? {
+                ...aiOverride,
+                isLinked: Boolean(ap.entry.isLinked || aiOverride.isLinked),
+                baseForm: ap.entry.baseForm || aiOverride.baseForm || '',
+                sepNote: ap.entry.sepNote || aiOverride.sepNote || '',
+              }
+            : ap.entry;
+        tokens.push({
+          kind: ap.entry.isLinked ? 'linked' : 'vocab',
+          text: txt,
+          pinyins: consumeHanPinyins(txt),
+          entry: mergedEntry,
+          groupId: ap.entry.linkedGroup || '',
+        });
+        ci = advancePastUtf16(ci, utf16Start + ap.len);
+        continue;
+      }
+
+      let matchedVocab = null;
+      let matchedLen = 0;
+      const maxProbe = Math.min(8, charEntries.length - ci);
+      for (let len = maxProbe; len >= 1; len -= 1) {
+        const sliceChars = charEntries.slice(ci, ci + len).map((e) => e.ch);
+        const firstCh = sliceChars[0];
+        const lastCh = sliceChars[sliceChars.length - 1];
+        if (IS_PUNCT_CHAR_RE.test(firstCh) || IS_PUNCT_CHAR_RE.test(lastCh)) continue;
+        const slice = sliceChars.join('');
+        if (!hasHanChar(slice)) continue;
+        const found = singleVocabMap.get(normalizeVocabKey(slice));
+        if (found) {
+          matchedVocab = found;
+          matchedLen = len;
+          break;
         }
       }
 
-      if (matchedWord) {
-        const hCount = Array.from(matchedWord.term).filter(isHanChar).length;
-        const syls = hanSyllables.slice(hanCursor, hanCursor + hCount);
-        hanCursor += hCount;
+      if (matchedVocab && matchedLen > 0) {
+        const txt = charEntries.slice(ci, ci + matchedLen).map((e) => e.ch).join('');
         tokens.push({
           kind: 'vocab',
-          text: matchedWord.term,
-          syllables: syls,
-          entry: matchedWord,
+          text: txt,
+          pinyins: consumeHanPinyins(txt),
+          entry: matchedVocab,
         });
-        i += matchedWord.term.length;
+        ci += matchedLen;
         continue;
       }
 
-      const ch = clean[i];
-      if (isHanChar(ch)) {
-        const sy = hanSyllables[hanCursor] || '';
-        hanCursor += 1;
-        const singleEntry = singleVocabMap.get(ch) || {
-          term: ch,
-          pinyin: sy,
-          han_viet: '',
-          pos: 'Từ vựng',
-          meaning: 'Chưa có nghĩa chi tiết (bấm Bổ sung từ thiếu để cập nhật).',
-        };
+      if (isWholeShortWord && ci === 0 && !wholeShortWordEntry) {
+        const pys = consumeHanPinyins(trimmedStr);
         tokens.push({
-          kind: singleVocabMap.has(ch) ? 'vocab' : 'char',
-          text: ch,
-          syllables: [sy],
-          entry: singleEntry,
+          kind: 'han_miss',
+          text: trimmedStr,
+          pinyins: pys,
+          entry: {
+            word: trimmedStr,
+            term: trimmedStr,
+            pinyin: pys.filter(Boolean).join(' '),
+            han_viet: '',
+            pos: 'Từ vựng',
+            type: 'Từ vựng',
+            meaning: '',
+            example: '',
+          },
         });
-        i += 1;
+        ci = charEntries.length;
         continue;
       }
 
-      tokens.push({ kind: 'plain', text: ch });
-      i += 1;
+      const ch = charEntries[ci].ch;
+      if (isHanChar(ch)) {
+        const py = hanPinyins[hIdx] || pinyinData.fallbackCharMap.get(ch) || '';
+        hIdx += 1;
+        tokens.push({
+          kind: 'han_miss',
+          text: ch,
+          pinyins: [py],
+          entry: {
+            word: ch,
+            term: ch,
+            pinyin: py,
+            han_viet: '',
+            pos: 'Từ vựng',
+            type: 'Từ vựng',
+            meaning: '',
+            example: '',
+          },
+        });
+      } else {
+        tokens.push({ kind: 'plain', text: ch });
+      }
+      ci += 1;
     }
 
-    const selectablePinyinLine =
-      showPinyin && pinyinDisplay === 'line'
-        ? buildSelectablePinyinLine(clean, knownLinePinyin, pinyinData.getPinyinForLine)
-        : '';
+    const activeKey = normalizeVocabKey(activeVocabTerm);
 
-    const renderTokens = () =>
-      tokens.map((tk, idx) => {
-        if (tk.kind === 'plain') {
-          return <span key={`p-${idx}`}>{tk.text}</span>;
-        }
-
-        const isActiveLinked =
-          Boolean(tk.groupKey) && tk.groupKey === activeLinkedGroupKey;
-
-        const baseClasses =
-          tk.kind === 'linked'
-            ? isActiveLinked
-              ? 'rounded px-0.5 bg-purple-600 text-white border-b-2 border-dashed border-purple-200 cursor-pointer transition-colors'
-              : 'rounded px-0.5 border-b-2 border-dashed border-purple-400 hover:bg-purple-500/25 cursor-pointer transition-colors'
-            : tk.kind === 'vocab'
-            ? 'rounded-[3px] border-b border-dotted border-sky-400/70 hover:bg-sky-500/20 cursor-pointer transition-colors'
-            : 'hover:bg-indigo-500/20 rounded-[3px] cursor-pointer transition-colors';
-
-        return (
-          <span
-            key={`t-${idx}`}
-            role="button"
-            tabIndex={0}
-            data-vocab-word="true"
-            onClick={(e) => handleWordClick(e, tk)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                handleWordClick(e, tk);
-              }
-            }}
-            className={`inline align-baseline ${baseClasses}`}
-          >
-            {showPinyin && pinyinDisplay === 'ruby'
-              ? Array.from(tk.text).map((ch, ci) => (
-                  <ruby
-                    key={ci}
-                    className="inline-ruby mx-[1px]"
-                    style={{ rubyAlign: 'center', rubyPosition: 'over' }}
-                  >
-                    <rb>{ch}</rb>
-                    <rt
-                      className="text-[11px] font-medium leading-none tracking-normal select-text"
-                      style={{
-                        color: isActiveLinked
-                          ? '#f5d0fe'
-                          : isDark
-                          ? '#7dd3fc'
-                          : '#0369a1',
-                      }}
-                    >
-                      {tk.syllables[ci] || ''}
-                    </rt>
-                  </ruby>
-                ))
-              : tk.text}
-          </span>
-        );
-      });
-
-    return (
-      <div className="space-y-1">
-        {selectablePinyinLine && (
-          <div className="group/py flex items-start gap-1.5">
-            <div
-              className={`font-sans leading-snug tracking-wide select-text cursor-text ${
-                isDark ? 'text-sky-300' : 'text-sky-700'
-              }`}
-              style={{ fontSize: `${Math.max(12, Math.round(fontSize * 0.62))}px` }}
-            >
-              {selectablePinyinLine}
-            </div>
-            <button
-              type="button"
-              onClick={() => onCopyText(selectablePinyinLine, 'Đã sao chép dòng Pinyin.')}
-              className="opacity-0 group-hover/py:opacity-80 hover:!opacity-100 p-0.5 rounded text-sky-400 cursor-pointer transition-opacity shrink-0 no-print"
-              title="Sao chép dòng Pinyin này"
-            >
-              <Copy className="w-3 h-3" />
-            </button>
-          </div>
-        )}
-        <div
-          className="leading-[1.85] tracking-[0.02em] select-text"
-          style={{
-            fontSize: `${fontSize}px`,
-            fontFamily: '"Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif',
-          }}
-        >
-          {renderTokens()}
-        </div>
-      </div>
-    );
-  };
-
-  const renderViSubline = (viText) => {
-    if (!showTranslation || !viText) return null;
-    return (
+    const hanContent = (
       <div
-        className={`mt-1 pl-3 border-l-2 leading-relaxed select-text ${
-          isDark
-            ? 'border-emerald-500 text-emerald-300'
-            : 'border-emerald-600 text-emerald-800'
-        }`}
-        style={{ fontSize: `${Math.max(13, Math.round(fontSize * 0.72))}px` }}
+        className={`font-serif tracking-wide ${isRuby ? 'leading-[2.15]' : 'leading-relaxed'}`}
+        style={{ fontSize: `${fontSize}px` }}
       >
-        {viText}
+        {tokens.map((tk, idx) => {
+          if (tk.kind === 'plain') {
+            return <span key={idx}>{tk.text}</span>;
+          }
+          const isLinked = tk.kind === 'linked';
+          const isHoveredLinked = isLinked && tk.groupId && linkedHoverGroup && linkedHoverGroup === tk.groupId;
+          const isActivePopup = activeKey && normalizeVocabKey(tk.entry?.term) === activeKey;
+          const isVocabMissing = tk.kind === 'han_miss' || isVocabEntryIncomplete(tk.entry);
+
+          const wordContent = isRuby
+            ? Array.from(tk.text).map((ch, cIdx) => {
+                if (!isHanChar(ch)) return <span key={cIdx}>{ch}</span>;
+                const py = tk.pinyins[cIdx] || pinyinData.fallbackCharMap.get(ch) || '';
+                return (
+                  <ruby
+                    key={cIdx}
+                    className="inline-flex flex-col-reverse items-center align-baseline mx-[0.04em] leading-none"
+                  >
+                    <span className="leading-snug">{ch}</span>
+                    {py ? (
+                      <rt
+                        className={`text-[0.44em] font-sans font-medium tracking-tight leading-none mb-[0.16em] select-text ${
+                          isDark ? 'text-indigo-300' : 'text-indigo-600'
+                        }`}
+                      >
+                        {py}
+                      </rt>
+                    ) : (
+                      <rt className="text-[0.44em] leading-none mb-[0.16em] opacity-0">·</rt>
+                    )}
+                  </ruby>
+                );
+              })
+            : tk.text;
+
+          return (
+            <span
+              key={idx}
+              data-vocab-token="true"
+              role="button"
+              tabIndex={0}
+              onMouseEnter={() => {
+                if (isLinked && tk.groupId) setLinkedHoverGroup(tk.groupId);
+              }}
+              onMouseLeave={() => {
+                if (isLinked && tk.groupId) setLinkedHoverGroup(null);
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenVocab(tk.entry, e.currentTarget.getBoundingClientRect(), clean);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onOpenVocab(tk.entry, e.currentTarget.getBoundingClientRect(), clean);
+                }
+              }}
+              className={`cursor-pointer rounded transition-colors inline-baseline px-[1px] ${
+                isLinked
+                  ? isHoveredLinked || isActivePopup
+                    ? isDark
+                      ? 'bg-purple-500/35 text-purple-100 underline decoration-dashed decoration-purple-300 decoration-2 underline-offset-4'
+                      : 'bg-purple-200 text-purple-950 underline decoration-dashed decoration-purple-600 decoration-2 underline-offset-4'
+                    : isDark
+                    ? 'underline decoration-dashed decoration-purple-400/80 decoration-2 underline-offset-4 hover:bg-purple-500/20'
+                    : 'underline decoration-dashed decoration-purple-600/80 decoration-2 underline-offset-4 hover:bg-purple-100'
+                  : isActivePopup
+                  ? isDark
+                    ? 'bg-indigo-500/35 text-white ring-1 ring-indigo-400'
+                    : 'bg-indigo-200 text-indigo-950 ring-1 ring-indigo-500'
+                  : tk.kind === 'vocab' && !isVocabMissing
+                  ? isDark
+                    ? 'hover:bg-indigo-500/25 decoration-dotted underline decoration-slate-500/70 underline-offset-4'
+                    : 'hover:bg-indigo-100 decoration-dotted underline decoration-slate-400 underline-offset-4'
+                  : isDark
+                  ? 'hover:bg-amber-500/25 decoration-dotted underline decoration-amber-500/50 underline-offset-4'
+                  : 'hover:bg-amber-100 decoration-dotted underline decoration-amber-500/60 underline-offset-4'
+              }`}
+              title={
+                isLinked
+                  ? `Cụm liên kết: ${tk.entry.term} — bấm để xem nghĩa`
+                  : tk.kind === 'han_miss'
+                  ? `Bấm để tra nhanh "${tk.text}"`
+                  : `${tk.entry.term}${tk.entry.meaning ? `: ${tk.entry.meaning}` : ''}`
+              }
+            >
+              {wordContent}
+            </span>
+          );
+        })}
+      </div>
+    );
+
+    if (isLineMode && selectablePinyin) {
+      return (
+        <div>
+          <div
+            className={`font-sans font-medium select-text mb-0.5 leading-snug tracking-wide ${
+              isDark ? 'text-indigo-300/95' : 'text-indigo-600'
+            }`}
+            style={{ fontSize: `${Math.max(12, Math.round(fontSize * 0.56))}px` }}
+          >
+            {selectablePinyin}
+          </div>
+          {hanContent}
+        </div>
+      );
+    }
+
+    return hanContent;
+  };
+
+  // [Bản vá QA #7] Gắn data-anchor-id vào từng dòng câu để neo cuộn đúng chỗ đang đọc
+  const renderStaggeredText = (paraText, options = {}, anchorPrefix = 'blk') => {
+    const pairs = findParagraphSegmentMatches(paraText, translation?.aligned_segments);
+    if (pairs.length === 0) {
+      return <div data-anchor-id={anchorPrefix}>{renderInteractiveLine(paraText, options)}</div>;
+    }
+
+    return (
+      <div className="space-y-2.5">
+        {pairs.map((pair, idx) => (
+          <div key={idx} data-anchor-id={`${anchorPrefix}_s${idx}`} className="space-y-0.5">
+            {renderInteractiveLine(pair.zh, {
+              ...options,
+              knownLinePinyin: pair.pinyin,
+            })}
+            {showTranslation &&
+              (pair.vi ? (
+                <div
+                  className={`pl-3 border-l-2 leading-relaxed select-text ${
+                    isDark
+                      ? 'text-emerald-300/95 border-emerald-500/50'
+                      : 'text-emerald-800 border-emerald-500/70'
+                  }`}
+                  style={{ fontSize: `${Math.max(13, Math.round(fontSize * 0.62))}px` }}
+                >
+                  {pair.vi}
+                </div>
+              ) : pair.missingVi ? (
+                <div className="pl-3 border-l-2 border-amber-500/50 text-xs text-amber-400 italic">
+                  (Câu này chưa có bản dịch Việt — bấm “Dịch bù câu thiếu” ở thanh trên)
+                </div>
+              ) : null)}
+          </div>
+        ))}
       </div>
     );
   };
 
-  // Chọn số cột hiển thị theo nút người dùng chọn hoặc bố cục ảnh gốc
-  const getGridColsClass = (preferredCols) => {
-    if (layoutMode === '1col' || layoutMode === 'raw') return 'grid-cols-1';
+  const getQuizGridClass = (blockCols) => {
+    if (layoutMode === '1col') return 'grid-cols-1';
     if (layoutMode === '2col') return 'grid-cols-1 md:grid-cols-2';
-    if (layoutMode === '3col') return 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3';
-    if (preferredCols >= 3) return 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3';
-    if (preferredCols === 2) return 'grid-cols-1 md:grid-cols-2';
+    if (layoutMode === '3col') return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3';
+    if (blockCols >= 3) return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3';
+    if (blockCols === 2) return 'grid-cols-1 md:grid-cols-2';
     return 'grid-cols-1';
   };
 
-  const hasAutoMultiCol = blocks.some(
-    (b) => (b.type === 'quiz_group' && b.columns >= 2) || b.type === 'columns' || b.type === 'table'
-  );
+  const missingVocabCount = vocabCoverage.missing.length;
+  const missingPinyinCount = pinyinData.coverage.missing.length;
+  const missingTransCount = completeness?.missingUnits?.length || 0;
 
   return (
-    <div
-      className={`rounded-2xl border ${
-        isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200 shadow-sm'
-      }`}
-    >
-      {/* Hàng 1: Tiêu đề (không còn số 1.) & các nhãn trạng thái */}
-      <div
-        className={`rounded-t-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 border-b ${
-          isDark ? 'bg-slate-950/60 border-slate-800' : 'bg-slate-50 border-slate-200'
-        }`}
-      >
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <FileText className="w-4 h-4 text-indigo-400 shrink-0" />
-          <h3 className="font-bold text-sm sm:text-base">
-            Văn bản Phồn thể gốc &amp; Đối chiếu
-          </h3>
-
-          {hasAutoMultiCol && layoutMode === 'auto' && (
-            <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-              Bố cục giống ảnh
-            </span>
-          )}
-
-          {pinyinData.coverage.total > 0 && (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] no-print">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {completeness && completeness.expectedCount > 0 && (
             <span
-              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
-                pinyinData.coverage.percent >= 100
-                  ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-                  : 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+              className={`px-2 py-0.5 rounded-full font-semibold ${
+                missingTransCount === 0
+                  ? isDark
+                    ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                    : 'bg-emerald-50 text-emerald-700 border border-emerald-300'
+                  : isDark
+                  ? 'bg-rose-500/15 text-rose-300 border border-rose-500/40'
+                  : 'bg-rose-50 text-rose-700 border border-rose-300'
               }`}
             >
-              {pinyinData.coverage.percent >= 100 ? (
-                <>
-                  <CheckCircle2 className="w-3 h-3" /> Đủ 100% Pinyin
-                </>
-              ) : (
-                <>
-                  Pinyin {pinyinData.coverage.percent}% ({pinyinData.coverage.covered}/
-                  {pinyinData.coverage.total})
-                </>
-              )}
+              Dịch {Math.round(completeness.coverageRatio * 100)}% ({completeness.matchedCount}/
+              {completeness.expectedCount} câu)
             </span>
           )}
+          <span
+            className={`px-2 py-0.5 rounded-full font-semibold ${
+              missingPinyinCount === 0
+                ? isDark
+                  ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                  : 'bg-emerald-50 text-emerald-700 border border-emerald-300'
+                : isDark
+                ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                : 'bg-amber-50 text-amber-700 border border-amber-300'
+            }`}
+          >
+            Pinyin {pinyinData.coverage.percent}% ({pinyinData.coverage.covered}/{pinyinData.coverage.total})
+          </span>
+          <span
+            className={`px-2 py-0.5 rounded-full font-semibold ${
+              missingVocabCount === 0
+                ? isDark
+                  ? 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/30'
+                  : 'bg-indigo-50 text-indigo-700 border border-indigo-300'
+                : isDark
+                ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                : 'bg-amber-50 text-amber-700 border border-amber-300'
+            }`}
+          >
+            Từ vựng {vocabCoverage.percent}% ({vocabCoverage.covered}/{vocabCoverage.total})
+          </span>
+          {vocabTruncated && (
+            <span
+              className={`px-2 py-0.5 rounded-full font-semibold ${
+                isDark
+                  ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                  : 'bg-amber-50 text-amber-800 border border-amber-300'
+              }`}
+              title="Câu dịch đã đủ 100%, nhưng bảng từ vựng ban đầu bị cắt do bài dài."
+            >
+              Từ vựng rút gọn
+            </span>
+          )}
+          <span className="hidden sm:inline opacity-65 ml-1">
+            Bấm chữ để mở popup (tự tra nhanh nếu thiếu) • Nét đứt tím là từ ly hợp/liên kết
+          </span>
+        </div>
 
-          {vocabCoverage.total > 0 && vocabCoverage.percent < 100 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {missingTransCount > 0 && (
             <button
               type="button"
-              disabled={isFixingVocab}
-              onClick={onFixVocab}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 cursor-pointer disabled:opacity-60 no-print"
+              disabled={isCompletingTranslation}
+              onClick={onCompleteMissingTranslation}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold cursor-pointer disabled:opacity-60"
             >
-              {isFixingVocab ? (
+              {isCompletingTranslation ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <Languages className="w-3 h-3" />
+              )}
+              Dịch bù ({missingTransCount} câu)
+            </button>
+          )}
+          {missingVocabCount > 0 && (
+            <button
+              type="button"
+              disabled={isPatchingVocab}
+              onClick={onPatchMissingVocab}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold cursor-pointer disabled:opacity-60"
+            >
+              {isPatchingVocab ? (
                 <Loader2 className="w-3 h-3 animate-spin" />
               ) : (
                 <Wand2 className="w-3 h-3" />
               )}
-              Bổ sung từ ({vocabCoverage.missing.length} chữ)
+              Bổ sung từ ({missingVocabCount} chữ)
             </button>
           )}
-
-          {pinyinData.coverage.missing.length > 0 && (
+          {missingPinyinCount > 0 && (
             <button
               type="button"
-              disabled={isFixingPinyin}
-              onClick={onFixPinyin}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 cursor-pointer disabled:opacity-60 no-print"
+              disabled={isPatchingPinyin}
+              onClick={onPatchMissingPinyin}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold cursor-pointer disabled:opacity-60"
             >
-              {isFixingPinyin ? (
+              {isPatchingPinyin ? (
                 <Loader2 className="w-3 h-3 animate-spin" />
               ) : (
                 <Sparkles className="w-3 h-3" />
@@ -4414,200 +6152,56 @@ function SectionOneDisplay({
               Bổ sung Pinyin
             </button>
           )}
-
-          {viFixCount > 0 && (
-            <button
-              type="button"
-              disabled={isFixingVi}
-              onClick={onFixVocabVi}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 border border-purple-500/40 cursor-pointer disabled:opacity-60 no-print"
-            >
-              {isFixingVi ? (
-                <Loader2 className="w-3 h-3 animate-spin" />
-              ) : (
-                <Languages className="w-3 h-3" />
-              )}
-              Chuẩn hóa Hán-Việt ({viFixCount})
-            </button>
-          )}
         </div>
       </div>
 
-      {/* Hàng 2 CỐ ĐỊNH & ĐÓNG BĂNG KHI CUỘN: Pinyin, Dòng riêng/Trên chữ, Nghĩa Việt, Bố cục & Copy */}
-      <div
-        className={`px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 border-b no-print transition-shadow ${
-          stickyToolbar ? 'sticky z-20 sticky-toolbar-freeze' : ''
-        } ${stickyToolbar && isScrolled ? 'shadow-lg' : ''} ${
-          isDark ? 'bg-slate-900 border-slate-800' : 'bg-slate-50 border-slate-200'
-        }`}
-        style={stickyToolbar ? { top: `${stickyTopOffset}px` } : undefined}
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          {stickyToolbar && isScrolled && isMultiView && imageLabel && (
-            <span className="px-2 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-bold shrink-0">
-              {imageLabel}
-            </span>
-          )}
-          {/* Bật/tắt Pinyin */}
-          <button
-            type="button"
-            onClick={onTogglePinyin}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
-              showPinyin
-                ? 'bg-sky-600 text-white border-sky-400'
-                : isDark
-                ? 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
-                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-            }`}
-          >
-            {showPinyin ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-            Pinyin
-          </button>
-
-          {/* Chọn kiểu Pinyin: Dòng riêng (dễ copy) vs Trên chữ */}
-          <div
-            className={`inline-flex rounded-xl p-0.5 border text-xs font-semibold ${
-              isDark ? 'bg-slate-950 border-slate-700' : 'bg-slate-200/80 border-slate-300'
-            } ${!showPinyin ? 'opacity-50' : ''}`}
-          >
-            {[
-              { id: 'line', label: 'Dòng riêng' },
-              { id: 'ruby', label: 'Trên chữ' },
-            ].map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => onChangePinyinDisplay(m.id)}
-                className={`px-2.5 py-1 rounded-lg cursor-pointer transition ${
-                  pinyinDisplay === m.id
-                    ? isDark
-                      ? 'bg-sky-600 text-white'
-                      : 'bg-sky-600 text-white shadow-sm'
-                    : 'opacity-75 hover:opacity-100'
-                }`}
-              >
-                {m.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Bật/tắt Nghĩa Tiếng Việt */}
-          <button
-            type="button"
-            onClick={onToggleTranslation}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
-              showTranslation
-                ? 'bg-emerald-600 text-white border-emerald-400'
-                : isDark
-                ? 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
-                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-            }`}
-          >
-            {showTranslation ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-            Nghĩa Việt
-          </button>
-
-          {/* Chế độ bố cục giống ảnh / 1 cột / 2 cột / 3 cột / Gốc */}
-          <div
-            className={`inline-flex flex-wrap rounded-xl p-0.5 border text-xs font-semibold ${
-              isDark ? 'bg-slate-950 border-slate-700' : 'bg-slate-200/80 border-slate-300'
-            }`}
-          >
-            {[
-              { id: 'auto', label: 'Giống ảnh' },
-              { id: '1col', label: '1 cột' },
-              { id: '2col', label: '2 cột' },
-              { id: '3col', label: '3 cột' },
-              { id: 'raw', label: 'Gốc' },
-            ].map((lm) => (
-              <button
-                key={lm.id}
-                type="button"
-                onClick={() => onChangeLayoutMode(lm.id)}
-                className={`px-2.5 py-1 rounded-lg cursor-pointer transition ${
-                  layoutMode === lm.id
-                    ? 'bg-indigo-600 text-white shadow-sm'
-                    : 'opacity-75 hover:opacity-100'
-                }`}
-              >
-                {lm.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Nút Copy gốc căn phải */}
-        <button
-          type="button"
-          onClick={onCopyRaw}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer shrink-0 ${
-            isDark
-              ? 'bg-slate-800 border-slate-700 hover:bg-slate-700 text-slate-100'
-              : 'bg-white border-slate-300 hover:bg-slate-100 text-slate-800'
-          }`}
-          title="Sao chép văn bản Tiếng Trung Phồn thể gốc"
-        >
-          <Copy className="w-3.5 h-3.5" />
-          Copy
-        </button>
-      </div>
-
-      {/* Thân nội dung */}
-      <div className="rounded-b-2xl p-4 sm:p-5 space-y-6">
+      <div className="space-y-5">
         {blocks.map((block, bIdx) => {
-          // Tiêu đề
           if (block.type === 'heading') {
-            const vi = findSingleLineTranslation(block.text, translation?.aligned_segments);
             return (
               <div
-                key={`b-${bIdx}`}
-                className={`pb-2 border-b ${isDark ? 'border-slate-800' : 'border-slate-200'}`}
+                key={bIdx}
+                className={`border-b pb-2 font-bold ${isDark ? 'border-slate-700' : 'border-slate-300'}`}
               >
-                <div className="font-bold">
-                  {renderInteractiveLine(block.text, `b${bIdx}_h`)}
-                </div>
-                {renderViSubline(vi)}
+                {renderStaggeredText(block.text, {}, `b${bIdx}`)}
               </div>
             );
           }
 
-          // Bảng biểu
-          if (block.type === 'table' && Array.isArray(block.rows)) {
+          if (block.type === 'table') {
             return (
-              <div key={`b-${bIdx}`} className="overflow-x-auto">
+              <div key={bIdx} className="overflow-x-auto">
                 <table
-                  className={`w-full border-collapse text-sm ${
-                    isDark ? 'border-slate-700' : 'border-slate-300'
+                  className={`w-full border-collapse text-left rounded-xl overflow-hidden ${
+                    isDark ? 'border border-slate-700' : 'border border-slate-300'
                   }`}
                 >
                   <tbody>
-                    {block.rows.map((row, rIdx) => (
+                    {(block.rows || []).map((row, rIdx) => (
                       <tr
                         key={rIdx}
                         className={
                           rIdx === 0
                             ? isDark
-                              ? 'bg-slate-800/80 font-bold'
+                              ? 'bg-slate-800/90 font-bold'
                               : 'bg-slate-100 font-bold'
                             : isDark
-                            ? 'odd:bg-slate-900 even:bg-slate-950/40'
-                            : 'odd:bg-white even:bg-slate-50'
+                            ? 'border-t border-slate-800'
+                            : 'border-t border-slate-200'
                         }
                       >
-                        {row.map((cell, cIdx) => {
-                          const vi = findSingleLineTranslation(cell, translation?.aligned_segments);
-                          return (
-                            <td
-                              key={cIdx}
-                              className={`border px-3 py-2 align-top ${
-                                isDark ? 'border-slate-700' : 'border-slate-300'
-                              }`}
-                            >
-                              {renderInteractiveLine(cell, `b${bIdx}_r${rIdx}_c${cIdx}`)}
-                              {renderViSubline(vi)}
-                            </td>
-                          );
-                        })}
+                        {row.map((cell, cIdx) => (
+                          <td
+                            key={cIdx}
+                            className={`px-3 py-2 align-top ${
+                              isDark
+                                ? 'border-r border-slate-800 last:border-r-0'
+                                : 'border-r border-slate-200 last:border-r-0'
+                            }`}
+                          >
+                            {renderStaggeredText(cell, {}, `b${bIdx}_r${rIdx}_c${cIdx}`)}
+                          </td>
+                        ))}
                       </tr>
                     ))}
                   </tbody>
@@ -4616,137 +6210,134 @@ function SectionOneDisplay({
             );
           }
 
-          // Danh sách cặp nhãn - giá trị
-          if (block.type === 'kv_list' && Array.isArray(block.items)) {
+          if (block.type === 'kv_list') {
             return (
               <div
-                key={`b-${bIdx}`}
-                className={`rounded-xl border divide-y ${
-                  isDark
-                    ? 'border-slate-800 divide-slate-800 bg-slate-950/40'
-                    : 'border-slate-200 divide-slate-200 bg-slate-50/60'
+                key={bIdx}
+                className={`rounded-xl border p-3.5 space-y-2.5 ${
+                  isDark ? 'bg-slate-950/40 border-slate-800' : 'bg-slate-50 border-slate-200'
                 }`}
               >
-                {block.items.map((it, kIdx) => {
-                  const combinedLine = `${it.key}：${it.value}`;
-                  const vi = findSingleLineTranslation(
-                    combinedLine,
-                    translation?.aligned_segments
-                  );
-                  return (
-                    <div key={kIdx} className="p-3 grid grid-cols-1 sm:grid-cols-[140px_1fr] gap-1.5 sm:gap-3">
-                      <div className="font-bold opacity-85">
-                        {renderInteractiveLine(it.key, `b${bIdx}_kv${kIdx}_k`)}
-                      </div>
-                      <div>
-                        {renderInteractiveLine(it.value, `b${bIdx}_kv${kIdx}_v`)}
-                        {renderViSubline(vi)}
-                      </div>
-                    </div>
-                  );
-                })}
+                {(block.items || []).map((it, idx) => (
+                  <div key={idx} className="space-y-0.5">
+                    {renderStaggeredText(`${it.key}：${it.value}`, {}, `b${bIdx}_kv${idx}`)}
+                  </div>
+                ))}
               </div>
             );
           }
 
-          // Văn bản chia cột (2 / 3 / 4 cột)
-          if (block.type === 'columns' && Array.isArray(block.items)) {
+          if (block.type === 'columns') {
+            const colsClass =
+              layoutMode === '1col'
+                ? 'grid-cols-1'
+                : block.columns >= 3
+                ? 'grid-cols-1 md:grid-cols-3'
+                : 'grid-cols-1 md:grid-cols-2';
             return (
-              <div
-                key={`b-${bIdx}`}
-                className={`grid gap-4 ${getGridColsClass(block.columns || block.items.length)}`}
-              >
-                {block.items.map((colText, cIdx) => {
-                  const pairs = findParagraphSegmentMatches(
-                    colText,
-                    translation?.aligned_segments
-                  );
-                  return (
-                    <div
-                      key={cIdx}
-                      className={`p-3.5 rounded-xl border space-y-3 ${
-                        isDark ? 'border-slate-800 bg-slate-950/40' : 'border-slate-200 bg-slate-50/60'
-                      }`}
-                    >
-                      {pairs.map((pair, pIdx) => (
-                        <div key={pIdx}>
-                          {renderInteractiveLine(pair.zh, `b${bIdx}_c${cIdx}_p${pIdx}`, pair.pinyin)}
-                          {renderViSubline(pair.vi)}
-                        </div>
-                      ))}
-                    </div>
-                  );
-                })}
+              <div key={bIdx} className={`grid ${colsClass} gap-4`}>
+                {(block.items || []).map((colText, idx) => (
+                  <div
+                    key={idx}
+                    className={`rounded-xl border p-3.5 ${
+                      isDark ? 'bg-slate-950/40 border-slate-800' : 'bg-slate-50 border-slate-200'
+                    }`}
+                  >
+                    {renderStaggeredText(colText, {}, `b${bIdx}_col${idx}`)}
+                  </div>
+                ))}
               </div>
             );
           }
 
-          // Nhóm câu hỏi trắc nghiệm (tự xếp 2 cột như đề thi gốc)
-          if (block.type === 'quiz_group' && Array.isArray(block.questions)) {
+          if (block.type === 'quiz_group') {
             return (
-              <div
-                key={`b-${bIdx}`}
-                className={`grid gap-5 ${getGridColsClass(block.columns || 2)}`}
-              >
-                {block.questions.map((q, qIdx) => {
-                  const stemVi = q.stem
-                    ? findSingleLineTranslation(q.stem, translation?.aligned_segments)
-                    : '';
+              <div key={bIdx} className={`grid ${getQuizGridClass(block.columns)} gap-3.5`}>
+                {(block.questions || []).map((q, qIdx) => {
+                  const hasStem = Boolean(q.stem && q.stem.trim());
                   return (
                     <div
                       key={qIdx}
-                      data-scroll-anchor={`${imageId}_b${bIdx}_q${qIdx}`}
-                      className={`p-3.5 rounded-xl border space-y-2.5 ${
-                        isDark
-                          ? 'border-slate-800 bg-slate-950/35'
-                          : 'border-slate-200 bg-slate-50/50'
+                      className={`rounded-2xl border p-3.5 space-y-2 ${
+                        isDark ? 'bg-slate-950/45 border-slate-800' : 'bg-slate-50 border-slate-200'
                       }`}
                     >
-                      <div className="flex items-start gap-2.5">
+                      <div className="flex items-start gap-2">
                         {q.label && (
                           <span
-                            className="font-bold shrink-0 pt-0.5 select-text"
-                            style={{ fontSize: `${fontSize}px` }}
+                            className={`font-sans font-extrabold shrink-0 mt-0.5 ${
+                              isDark ? 'text-indigo-400' : 'text-indigo-600'
+                            }`}
+                            style={{ fontSize: `${Math.max(15, Math.round(fontSize * 0.72))}px` }}
                           >
                             {q.label}
                           </span>
                         )}
-                        <div className="flex-1 min-w-0 space-y-2.5">
-                          {q.stem && (
+                        <div className="flex-1 min-w-0 space-y-2">
+                          {hasStem && (
                             <div>
-                              {renderInteractiveLine(q.stem, `b${bIdx}_q${qIdx}_stem`)}
-                              {renderViSubline(stemVi)}
+                              {renderStaggeredText(q.stem, {}, `b${bIdx}_q${qIdx}_stem`)}
                             </div>
                           )}
-                          {q.options.map((opt, oIdx) => {
-                            const optFull = `${opt.label} ${opt.rest}`.trim();
-                            const optVi = findSingleLineTranslation(
-                              optFull,
-                              translation?.aligned_segments
-                            );
-                            return (
-                              <div key={oIdx} className="flex items-start gap-2">
-                                <span
-                                  className={`shrink-0 pt-0.5 font-bold select-text ${
-                                    isDark ? 'text-indigo-300' : 'text-indigo-700'
-                                  }`}
-                                  style={{
-                                    fontSize: `${fontSize}px`,
-                                    marginTop: showPinyin ? '0.9em' : '0',
-                                  }}
-                                >
-                                  {opt.label}
-                                </span>
-                                <div className="flex-1 min-w-0">
-                                  {renderInteractiveLine(
-                                    opt.rest,
-                                    `b${bIdx}_q${qIdx}_o${oIdx}`
-                                  )}
-                                  {renderViSubline(optVi)}
-                                </div>
-                              </div>
-                            );
-                          })}
+                          {q.options?.length > 0 && (
+                            <div className="space-y-2">
+                              {q.options.map((opt, oIdx) => {
+                                const optSents = splitChineseSentences(opt.rest);
+                                const isMultiSentOpt = optSents.length > 1;
+                                const optVi = !isMultiSentOpt
+                                  ? findSingleLineTranslation(
+                                      `${opt.label} ${opt.rest}`,
+                                      translation?.aligned_segments,
+                                      opt.label
+                                    ) ||
+                                    findSingleLineTranslation(
+                                      opt.rest,
+                                      translation?.aligned_segments,
+                                      opt.label
+                                    )
+                                  : '';
+                                const optAnchor = `b${bIdx}_q${qIdx}_o${oIdx}`;
+                                return (
+                                  <div
+                                    key={oIdx}
+                                    data-anchor-id={isMultiSentOpt ? undefined : optAnchor}
+                                    className="space-y-0.5"
+                                  >
+                                    <div className="flex items-start gap-2">
+                                      <span
+                                        className={`font-sans font-bold shrink-0 leading-snug ${
+                                          isDark ? 'text-slate-300' : 'text-slate-700'
+                                        }`}
+                                        style={{
+                                          fontSize: `${Math.max(16, Math.round(fontSize * 0.85))}px`,
+                                          marginTop: showPinyin ? '0.9em' : '0',
+                                        }}
+                                      >
+                                        {opt.label}
+                                      </span>
+                                      <div className="flex-1 min-w-0">
+                                        {isMultiSentOpt
+                                          ? renderStaggeredText(opt.rest, {}, optAnchor)
+                                          : renderInteractiveLine(opt.rest, {
+                                              isShortOption: true,
+                                            })}
+                                      </div>
+                                    </div>
+                                    {showTranslation && !isMultiSentOpt && optVi && (
+                                      <div
+                                        className={`pl-7 leading-snug select-text ${
+                                          isDark ? 'text-emerald-300/95' : 'text-emerald-800'
+                                        }`}
+                                        style={{ fontSize: `${Math.max(13, Math.round(fontSize * 0.6))}px` }}
+                                      >
+                                        {optVi}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -4756,354 +6347,297 @@ function SectionOneDisplay({
             );
           }
 
-          // Đoạn văn thường — tách SO LE từng câu Tiếng Trung ở trên, dòng dịch Tiếng Việt ở dưới
-          const pairs = findParagraphSegmentMatches(
-            block.text,
-            translation?.aligned_segments
-          );
-
-          return (
-            <div key={`b-${bIdx}`} className="space-y-4">
-              {pairs.map((pair, pIdx) => (
-                <div key={pIdx} data-scroll-anchor={`${imageId}_b${bIdx}_p${pIdx}`}>
-                  {renderInteractiveLine(pair.zh, `b${bIdx}_p${pIdx}`, pair.pinyin)}
-                  {renderViSubline(pair.vi)}
-                </div>
-              ))}
-            </div>
-          );
+          return <div key={bIdx}>{renderStaggeredText(block.text, {}, `b${bIdx}`)}</div>;
         })}
-
-        {/* Ghi chú hướng dẫn ngắn */}
-        <div
-          className={`pt-3 border-t text-[11px] flex flex-wrap gap-x-4 gap-y-1 opacity-70 no-print ${
-            isDark ? 'border-slate-800' : 'border-slate-200'
-          }`}
-        >
-          <span>
-            • Nhấp vào <u className="decoration-dotted decoration-sky-400">từ / cụm từ</u> để mở cửa sổ tra từ nổi.
-          </span>
-          <span>
-            • Các mảnh <u className="decoration-dashed decoration-purple-400">gạch đứt tím</u> là từ ly hợp / cặp liên kết (vd: 放……假) — bấm mảnh nào cũng nối sáng cả cặp.
-          </span>
-          <span>
-            • Chế độ <strong>Dòng riêng</strong> giúp rê &amp; quét chuột copy Pinyin hoặc chữ Hán tách biệt dễ dàng.
-          </span>
-        </div>
       </div>
     </div>
   );
 }
 
 // ============================================================================
-// 11. ỨNG DỤNG CHÍNH: DỊCH PHỒN THỂ
+// 12. ỨNG DỤNG CHÍNH (3 BƯỚC: NẠP ẢNH -> DUYỆT OCR -> DỊCH & TRA CỨU)
 // ============================================================================
 
-function loadInitialSettings() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEYS.settings);
-    const parsed = raw ? JSON.parse(raw) : {};
-    const merged = { ...DEFAULT_SETTINGS, ...parsed };
-
-    // Tự động nâng cấp model đã ngừng dùng về gemini-3.5-flash-lite
-    if (!merged.model || DEPRECATED_MODELS.has(merged.model)) {
-      merged.model = DEFAULT_GEMINI_MODEL;
-    }
-    if (!Number.isFinite(merged.concurrency) || merged.concurrency < 1 || merged.concurrency > 6) {
-      merged.concurrency = 3;
-    }
-    // Tự nâng cấp một lần từ mặc định cũ (2 ảnh/lượt) lên mặc định mới (3 ảnh/lượt)
-    if (!localStorage.getItem(STORAGE_KEYS.concurrencyMigratedV3)) {
-      if (merged.concurrency === 2) {
+function MainApp() {
+  const [settings, setSettings] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEYS.settings) || '{}');
+      const merged = { ...DEFAULT_SETTINGS, ...(isPlainObject(saved) ? saved : {}) };
+      if (!merged.model || DEPRECATED_MODELS.has(merged.model)) {
+        merged.model = DEFAULT_GEMINI_MODEL;
+      }
+      if (!localStorage.getItem(STORAGE_KEYS.concurrencyMigratedV3)) {
         merged.concurrency = 3;
+        localStorage.setItem(STORAGE_KEYS.concurrencyMigratedV3, '1');
       }
-      localStorage.setItem(STORAGE_KEYS.concurrencyMigratedV3, '1');
-    }
-    if (!Number.isFinite(merged.fontSize) || merged.fontSize < 14 || merged.fontSize > 32) {
-      merged.fontSize = 26;
-    }
-    // Tự nâng cấp một lần từ cỡ chữ mặc định cũ (20) lên mặc định mới (26)
-    if (!localStorage.getItem(STORAGE_KEYS.fontSizeMigratedV26)) {
-      if (merged.fontSize === 20) {
+      if (!localStorage.getItem(STORAGE_KEYS.fontSizeMigratedV26)) {
         merged.fontSize = 26;
+        localStorage.setItem(STORAGE_KEYS.fontSizeMigratedV26, '1');
       }
-      localStorage.setItem(STORAGE_KEYS.fontSizeMigratedV26, '1');
+      return merged;
+    } catch {
+      return DEFAULT_SETTINGS;
     }
-    if (!['line', 'ruby'].includes(merged.pinyinDisplay)) {
-      merged.pinyinDisplay = 'line';
-    }
-    if (!['auto', '1col', '2col', '3col', 'raw'].includes(merged.layoutMode)) {
-      merged.layoutMode = 'auto';
-    }
-    if (typeof merged.stickyToolbar !== 'boolean') {
-      merged.stickyToolbar = true;
-    }
-    return merged;
-  } catch {
-    return { ...DEFAULT_SETTINGS };
-  }
-}
+  });
 
-function loadInitialPopupSize() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEYS.popupSize);
-    if (!raw) return { w: 340, h: 260 };
-    const p = JSON.parse(raw);
-    return {
-      w: clamp(Number(p.w) || 340, 260, 640),
-      h: clamp(Number(p.h) || 260, 220, 540),
-    };
-  } catch {
-    return { w: 340, h: 260 };
-  }
-}
+  const isDark = settings.theme !== 'light';
 
-function createEmptyBatch(indexNumber = 1) {
-  return {
-    id: uid('batch'),
-    title: `Đợt ${indexNumber}`,
-    folderId: null,
-    pinned: false,
-    isSequential: true,
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
-    images: [],
-  };
-}
+  const createEmptyBatch = useCallback(
+    (num = 1) => ({
+      id: uid('batch'),
+      title: `Đợt ${num}`,
+      folderId: null,
+      pinned: false,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      images: [],
+    }),
+    []
+  );
 
-function DichPhonTheApp() {
-  const [settings, setSettings] = useState(loadInitialSettings);
-
-  // Mỗi lần tải lại / F5 trang: nút Lưu lịch sử TỰ ĐỘNG TẮT (không lưu) và mở đợt mới trống
-  const [saveHistoryEnabled, setSaveHistoryEnabled] = useState(false);
-
-  const [batches, setBatches] = useState(() => [createEmptyBatch(1)]);
+  const [batches, setBatches] = useState([]);
   const [savedBatchIds, setSavedBatchIds] = useState(() => new Set());
+  const [saveHistoryEnabled, setSaveHistoryEnabled] = useState(false);
   const [folders, setFolders] = useState([]);
-  const [activeBatchId, setActiveBatchId] = useState(() => '');
-  const [step, setStep] = useState(1); // 1: Tải ảnh | 2: Rà soát chữ gốc | 3: Kết quả dịch & tra từ
-  const [selectedImageIdx, setSelectedImageIdx] = useState(0);
-  const [showAllResults, setShowAllResults] = useState(false);
-  const [showOriginalInResults, setShowOriginalInResults] = useState(false);
+  const [activeBatchId, setActiveBatchId] = useState(null);
+  const [step, setStep] = useState(1);
+  const [activeImageId, setActiveImageId] = useState(null);
+  const [dbReady, setDbReady] = useState(false);
+
+  const [isDraggingUpload, setIsDraggingUpload] = useState(false);
+  // [Bản vá QA #7] Đếm tác vụ song song thay vì chuỗi đơn busyAction
+  const [busyCounts, setBusyCounts] = useState({ ocr: 0, translate: 0 });
+  const beginJob = useCallback((kind) => {
+    setBusyCounts((c) => ({ ...c, [kind]: (c[kind] || 0) + 1 }));
+  }, []);
+  const endJob = useCallback((kind) => {
+    setBusyCounts((c) => ({ ...c, [kind]: Math.max(0, (c[kind] || 0) - 1) }));
+  }, []);
+  const isBusyOcr = busyCounts.ocr > 0;
+  const isBusyTranslate = busyCounts.translate > 0;
+  const isBusyAny = isBusyOcr || isBusyTranslate;
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [previewImage, setPreviewImage] = useState(null);
-  const [editingImage, setEditingImage] = useState(null); // { image, allowRescan }
-  const [confirmState, setConfirmState] = useState({ open: false });
+  const [lightboxImage, setLightboxImage] = useState(null);
+  const [editorTarget, setEditorTarget] = useState(null);
   const [toast, setToast] = useState(null);
-  const [busyAction, setBusyAction] = useState(false);
-  const [fixingPinyinIds, setFixingPinyinIds] = useState({});
-  const [fixingVocabIds, setFixingVocabIds] = useState({});
-  const [fixingViIds, setFixingViIds] = useState({});
-  const [headerHeight, setHeaderHeight] = useState(96);
-  const [step3BarHeight, setStep3BarHeight] = useState(0);
-  const [isScrolled, setIsScrolled] = useState(false);
-  const [showScrollTop, setShowScrollTop] = useState(false);
+  const [confirmState, setConfirmState] = useState({ open: false });
 
-  // Trạng thái cửa sổ tra từ nổi
-  const [vocabPopup, setVocabPopup] = useState(null); // { imageId, entry, linkedGroupKey }
-  const [popupPinned, setPopupPinned] = useState(false);
-  const [popupPos, setPopupPos] = useState({ x: 40, y: 120 });
-  const [popupSize, setPopupSize] = useState(loadInitialPopupSize);
+  const [vocabPopup, setVocabPopup] = useState(null);
+  const [linkedHoverGroup, setLinkedHoverGroup] = useState(null);
+  const [isLookingUpWord, setIsLookingUpWord] = useState(false);
+  const [lookupError, setLookupError] = useState('');
+
+  const [showScrollTop, setShowScrollTop] = useState(false);
+  const [editingBatchTitle, setEditingBatchTitle] = useState(false);
+  const [batchTitleDraft, setBatchTitleDraft] = useState('');
+
+  // [Bản vá QA #7] Dùng Set theo imageId cho trạng thái Bổ sung từ / Pinyin / Dịch bù
+  const [patchingVocabIds, setPatchingVocabIds] = useState(() => new Set());
+  const [patchingPinyinIds, setPatchingPinyinIds] = useState(() => new Set());
+  const [completingTransIds, setCompletingTransIds] = useState(() => new Set());
+
+  // Refs đồng bộ & cache theo từng ảnh
+  const batchesRef = useRef(batches);
+  batchesRef.current = batches;
+  const savedBatchIdsRef = useRef(savedBatchIds);
+  savedBatchIdsRef.current = savedBatchIds;
+  const saveHistoryRef = useRef(saveHistoryEnabled);
+  saveHistoryRef.current = saveHistoryEnabled;
+
+  const autoFixedViImagesRef = useRef(new Set());
+  const wordLookupCacheRef = useRef(new Map());
+  const failedLookupKeysRef = useRef(new Set());
+  const imageResultCacheRef = useRef(new Map());
+  const rescanCountRef = useRef(new Map());
+
+  // [Bản vá QA #2 & #5] Chặn race condition tra từ & hủy request thật theo từng imageId
+  const lookupReqIdRef = useRef(0);
+  const inFlightControllersRef = useRef(new Map());
 
   const fileInputRef = useRef(null);
   const cameraInputRef = useRef(null);
   const headerRef = useRef(null);
-  const step3StickyRef = useRef(null);
-  const step2TabsRef = useRef(null);
-  const step3TabsRef = useRef(null);
-  const toastTimerRef = useRef(null);
-  const autoFixedViImagesRef = useRef(new Set());
+  const step3ToolbarRef = useRef(null);
+  const cardTopRefs = useRef(new Map());
   const scrollAnchorRef = useRef(null);
 
-  const saveHistoryRef = useRef(saveHistoryEnabled);
-  const savedBatchIdsRef = useRef(savedBatchIds);
-  const batchesRef = useRef(batches);
-  const activeBatchIdRef = useRef(activeBatchId);
+  const [headerHeight, setHeaderHeight] = useState(64);
+  const [toolbarHeight, setToolbarHeight] = useState(64);
 
-  useEffect(() => {
-    saveHistoryRef.current = saveHistoryEnabled;
-  }, [saveHistoryEnabled]);
-  useEffect(() => {
-    savedBatchIdsRef.current = savedBatchIds;
-  }, [savedBatchIds]);
-  useEffect(() => {
-    batchesRef.current = batches;
-  }, [batches]);
-  useEffect(() => {
-    activeBatchIdRef.current = activeBatchId;
-  }, [activeBatchId]);
-
-  const isDark = settings.theme === 'dark';
-
-  // Hiện toast thông báo (không dùng alert())
   const showToast = useCallback((message, type = 'success') => {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    setToast({ message, type });
-    toastTimerRef.current = setTimeout(() => setToast(null), 3500);
+    setToast({ message, type, id: Date.now() });
   }, []);
 
-  // Khởi tạo activeBatchId ngay lần đầu và nạp các đợt ĐÃ LƯU từ IndexedDB
   useEffect(() => {
-    let mounted = true;
-    const initialFresh = batchesRef.current[0];
-    if (initialFresh && !activeBatchIdRef.current) {
-      setActiveBatchId(initialFresh.id);
-    }
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4500);
+    return () => clearTimeout(t);
+  }, [toast?.id]);
 
+  // Hủy toàn bộ request nền nếu component unmount
+  useEffect(() => {
+    return () => {
+      for (const ctrl of inFlightControllersRef.current.values()) {
+        ctrl.abort();
+      }
+      inFlightControllersRef.current.clear();
+    };
+  }, []);
+
+  const invalidateImageCaches = useCallback(
+    (imageId) => {
+      if (!imageId) return;
+      autoFixedViImagesRef.current.delete(imageId);
+      imageResultCacheRef.current.delete(imageId);
+
+      const prefix = `${imageId}::`;
+      for (const k of Array.from(wordLookupCacheRef.current.keys())) {
+        if (k.startsWith(prefix)) wordLookupCacheRef.current.delete(k);
+      }
+      for (const k of Array.from(failedLookupKeysRef.current.values())) {
+        if (k.startsWith(prefix)) failedLookupKeysRef.current.delete(k);
+      }
+
+      try {
+        for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+          const lk = localStorage.key(i);
+          if (lk && lk.includes(imageId)) localStorage.removeItem(lk);
+        }
+      } catch {}
+
+      geminiStrategyCache.delete(settings.model || DEFAULT_GEMINI_MODEL);
+      for (const fm of GEMINI_FALLBACK_MODELS) {
+        geminiStrategyCache.delete(fm);
+      }
+    },
+    [settings.model]
+  );
+
+  // [Bản vá QA #2] Bỏ qua click trên data-vocab-token để không nhấp nháy đóng-rồi-mở popup
+  useEffect(() => {
+    if (!vocabPopup) return;
+    const handleGlobalPointerDown = (e) => {
+      const target = e.target;
+      if (target && typeof target.closest === 'function') {
+        if (
+          target.closest('[data-vocab-popup="true"]') ||
+          target.closest('[data-vocab-token="true"]')
+        ) {
+          return;
+        }
+      }
+      setVocabPopup(null);
+      setLinkedHoverGroup(null);
+    };
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setVocabPopup(null);
+        setLinkedHoverGroup(null);
+      }
+    };
+    window.addEventListener('pointerdown', handleGlobalPointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', handleGlobalPointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [vocabPopup]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
+    } catch {}
+  }, [settings]);
+
+  // Nạp dữ liệu IndexedDB khi mở trang
+  useEffect(() => {
     (async () => {
       const [loadedBatches, loadedFolders] = await Promise.all([
         loadAllBatches(),
         loadAllFolders(),
       ]);
-      if (!mounted) return;
-      const savedIds = new Set(loadedBatches.map((b) => b.id));
-      savedBatchIdsRef.current = savedIds;
-      setSavedBatchIds(savedIds);
-      setFolders(loadedFolders);
+      const validBatches = (loadedBatches || []).filter(
+        (b) => isPlainObject(b) && b.id && Array.isArray(b.images)
+      );
+      const sorted = validBatches.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      setFolders((loadedFolders || []).filter((f) => isPlainObject(f) && f.id && f.name));
+      const nextSaved = new Set(sorted.map((b) => b.id));
+      savedBatchIdsRef.current = new Set(nextSaved);
+      setSavedBatchIds(nextSaved);
 
-      // Giữ đợt trống mới ở đầu để mỗi lần F5 đều bắt đầu sạch ở chế độ KHÔNG LƯU
-      setBatches((prev) => {
-        const currentUnsaved = prev.filter((b) => !savedIds.has(b.id));
-        const nextNum = loadedBatches.length + 1;
-        const fresh =
-          currentUnsaved.length > 0
-            ? { ...currentUnsaved[0], title: `Đợt ${nextNum}` }
-            : createEmptyBatch(nextNum);
-        activeBatchIdRef.current = fresh.id;
-        setActiveBatchId(fresh.id);
-        return [fresh, ...loadedBatches];
-      });
+      const fresh = createEmptyBatch(sorted.length + 1);
+      setBatches([fresh, ...sorted]);
+      setActiveBatchId(fresh.id);
+      setSaveHistoryEnabled(false);
+      setDbReady(true);
     })();
+  }, [createEmptyBatch]);
 
-    return () => {
-      mounted = false;
-    };
-  }, []);
-
-  // Lưu cài đặt vào localStorage
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
-    } catch {
-      // Bỏ qua nếu bộ nhớ bị khóa
-    }
-  }, [settings]);
-
-  // Lưu kích thước cửa sổ tra từ
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.popupSize, JSON.stringify(popupSize));
-    } catch {
-      // Bỏ qua
-    }
-  }, [popupSize]);
-
-  // Theo dõi chiều cao thực tế của Header để đóng băng thanh công cụ Bước 3 chính xác (không che/hở chữ)
-  useEffect(() => {
-    const el = headerRef.current;
-    if (!el) return;
-    const update = () => setHeaderHeight(Math.round(el.getBoundingClientRect().height));
-    update();
-    if (typeof ResizeObserver === 'undefined') {
-      window.addEventListener('resize', update);
-      return () => window.removeEventListener('resize', update);
-    }
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    window.addEventListener('resize', update);
-    return () => {
-      ro.disconnect();
-      window.removeEventListener('resize', update);
-    };
-  }, []);
-
-  // Theo dõi vị trí cuộn trang để thêm bóng đổ cho thanh đóng băng & hiện nút Lên đầu trang
-  useEffect(() => {
-    const onScroll = () => {
-      const y = window.scrollY || 0;
-      setIsScrolled(y > 24);
-      setShowScrollTop(y > 320);
-    };
+    const onScroll = () => setShowScrollTop(window.scrollY > 360);
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  // Ghi nhớ vị trí câu/mục đang nằm trong tầm mắt ngay dưới thanh đóng băng
-  const captureScrollAnchor = useCallback(() => {
-    if (typeof window === 'undefined' || step !== 3) {
-      scrollAnchorRef.current = null;
-      return;
-    }
-    const nodes = document.querySelectorAll('[data-scroll-anchor]');
-    if (!nodes.length) {
-      scrollAnchorRef.current = null;
-      return;
-    }
-    const visibleTop = headerHeight + (settings.stickyToolbar ? step3BarHeight : 0) + 56;
-    const focusY = visibleTop + 28;
-    let bestEl = null;
-    let bestScore = Infinity;
-
-    for (const el of nodes) {
-      const rect = el.getBoundingClientRect();
-      if (rect.height <= 0) continue;
-      if (rect.bottom < visibleTop || rect.top > window.innerHeight - 20) continue;
-      const score = Math.abs(rect.top - focusY);
-      if (score < bestScore) {
-        bestScore = score;
-        bestEl = el;
-      }
-    }
-
-    if (bestEl) {
-      scrollAnchorRef.current = {
-        key: bestEl.getAttribute('data-scroll-anchor'),
-        top: bestEl.getBoundingClientRect().top,
-      };
-    } else {
-      scrollAnchorRef.current = null;
-    }
-  }, [step, headerHeight, settings.stickyToolbar, step3BarHeight]);
-
-  // Tự động bù scroll ngay trước khi trình duyệt vẽ lại để câu đang đọc đứng yên đúng chỗ cũ
-  useLayoutEffect(() => {
-    const anchor = scrollAnchorRef.current;
-    if (!anchor) return;
-    scrollAnchorRef.current = null;
-    const escapedKey = anchor.key.replace(/"/g, '\\"');
-    const el = document.querySelector(`[data-scroll-anchor="${escapedKey}"]`);
-    if (!el) return;
-    const newTop = el.getBoundingClientRect().top;
-    const delta = newTop - anchor.top;
-    if (Math.abs(delta) > 1) {
-      window.scrollBy({ top: delta, behavior: 'instant' });
-    }
-  }, [
-    settings.showTranslation,
-    settings.showPinyin,
-    settings.pinyinDisplay,
-    settings.layoutMode,
-    settings.fontSize,
-  ]);
+  useEffect(() => {
+    const measure = () => {
+      if (headerRef.current) setHeaderHeight(headerRef.current.offsetHeight || 64);
+      if (step3ToolbarRef.current) setToolbarHeight(step3ToolbarRef.current.offsetHeight || 64);
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    const t = setTimeout(measure, 120);
+    return () => {
+      window.removeEventListener('resize', measure);
+      clearTimeout(t);
+    };
+  }, [step, settings.stickyToolbar, settings.pinyinDisplay, settings.showPinyin]);
 
   const activeBatch = useMemo(
     () => batches.find((b) => b.id === activeBatchId) || batches[0] || null,
     [batches, activeBatchId]
   );
 
-  // Đợt nháp chưa chốt của phiên hiện tại (tối đa 1 đợt — quyết định lưu/bỏ tại lúc bấm "Đợt mới")
+  const activeImages = activeBatch?.images || [];
+  const activeImage = useMemo(() => {
+    if (!activeImages.length) return null;
+    return activeImages.find((im) => im.id === activeImageId) || activeImages[0];
+  }, [activeImages, activeImageId]);
+
   const draftBatch = useMemo(
-    () => batches.find((b) => !savedBatchIds.has(b.id) && (b.images?.length || 0) > 0) || null,
+    () => batches.find((b) => !savedBatchIds.has(b.id)) || null,
     [batches, savedBatchIds]
   );
 
-  const isActiveBatchSaved = Boolean(activeBatch && savedBatchIds.has(activeBatch.id));
+  const isViewingSavedBatch = Boolean(activeBatch && savedBatchIds.has(activeBatch.id));
 
-  // Cập nhật đợt: CHỈ ghi tự động vào IndexedDB đối với đợt ĐÃ CHỐT LƯU từ trước (trong savedBatchIds).
-  // Đợt nháp hiện tại chỉ lưu tạm trên RAM và được quyết định LƯU hay BỎ đúng lúc bấm "Đợt mới".
+  const activePinyinData = useMemo(
+    () => buildContextualPinyinData(activeImage?.rawText || '', activeImage?.translation),
+    [activeImage?.rawText, activeImage?.translation, activeImage?.revision]
+  );
+
+  const activeVocabCoverage = useMemo(
+    () =>
+      computeVocabCoverage(
+        activeImage?.rawText || '',
+        normalizeVocabList(activeImage?.translation?.vocabulary_breakdown || [])
+      ),
+    [activeImage?.rawText, activeImage?.translation?.vocabulary_breakdown, activeImage?.revision]
+  );
+
+  const activeCompleteness = useMemo(
+    () =>
+      checkTranslationCompleteness(
+        activeImage?.rawText || '',
+        activeImage?.translation,
+        activeImage?.finishReason || ''
+      ),
+    [activeImage?.rawText, activeImage?.translation, activeImage?.finishReason, activeImage?.revision]
+  );
+
   const updateBatchById = useCallback((batchId, updater) => {
     setBatches((prev) =>
       prev.map((b) => {
@@ -5122,174 +6656,139 @@ function DichPhonTheApp() {
     );
   }, []);
 
-  const updateActiveBatch = useCallback(
-    (updater) => {
-      if (!activeBatchIdRef.current) return;
-      updateBatchById(activeBatchIdRef.current, updater);
-    },
-    [updateBatchById]
-  );
-
   const updateImageInBatch = useCallback(
-    (batchId, imageId, updater) => {
+    (batchId, imageId, patch) => {
       updateBatchById(batchId, (b) => ({
         ...b,
-        images: (b.images || []).map((im) =>
-          im.id === imageId ? (typeof updater === 'function' ? updater(im) : { ...im, ...updater }) : im
-        ),
+        images: (b.images || []).map((im) => {
+          if (im.id !== imageId) return im;
+          const next = typeof patch === 'function' ? patch(im) : patch;
+          return { ...im, ...next };
+        }),
       }));
     },
     [updateBatchById]
   );
 
-  // Đồng bộ bật/tắt Lưu lịch sử: CHỈ đổi trạng thái dự định, KHÔNG ghi/xóa ngay trong kho lưu trữ
-  const handleToggleSaveHistory = useCallback(() => {
-    const nextVal = !saveHistoryRef.current;
-    setSaveHistoryEnabled(nextVal);
-    const pendingDraft = batchesRef.current.find(
-      (b) => !savedBatchIdsRef.current.has(b.id) && (b.images?.length || 0) > 0
-    );
-    if (nextVal) {
-      showToast(
-        pendingDraft
-          ? `Đã BẬT Lưu lịch sử — "${pendingDraft.title}" sẽ lưu khi bạn bấm "Đợt mới" (có thể tắt lại nếu bấm nhầm).`
-          : 'Đã BẬT Lưu lịch sử — Đợt ảnh tải lên tiếp theo sẽ lưu khi bạn bấm "Đợt mới".',
-        'success'
-      );
-    } else {
-      showToast(
-        pendingDraft
-          ? `Đã TẮT Lưu lịch sử — "${pendingDraft.title}" sẽ KHÔNG lưu khi bạn bấm "Đợt mới" (có thể bật lại nếu bấm nhầm).`
-          : 'Đã TẮT Lưu lịch sử — Đợt ảnh tải lên tiếp theo sẽ KHÔNG lưu.',
-        'warning'
-      );
-    }
-  }, [showToast]);
-
-  // Chốt lưu hoặc hủy bỏ đợt nháp đúng tại thời điểm bấm nút "Đợt mới"
-  const handleNewBatch = useCallback(() => {
-    const shouldSave = saveHistoryRef.current;
-    const currentSavedIds = savedBatchIdsRef.current;
-    const currentBatches = batchesRef.current;
-
-    const activeCur = currentBatches.find((b) => b.id === activeBatchIdRef.current);
-    const draft =
-      activeCur && !currentSavedIds.has(activeCur.id)
-        ? activeCur
-        : currentBatches.find((b) => !currentSavedIds.has(b.id)) || null;
-
-    const nextSavedIds = new Set(currentSavedIds);
-    let toSaveBatch = null;
-    let toDiscardId = null;
-    let savedTitle = '';
-    let discardedTitle = '';
-
-    if (draft) {
-      const hasImages = (draft.images?.length || 0) > 0;
-      if (hasImages && shouldSave) {
-        toSaveBatch = { ...draft, updatedAt: Date.now() };
-        nextSavedIds.add(draft.id);
-        savedTitle = draft.title || 'Đợt dịch';
-      } else {
-        toDiscardId = draft.id;
-        if (hasImages) discardedTitle = draft.title || 'Đợt dịch';
+  // [Bản vá QA #7] Neo cuộn vào DÒNG/ĐOẠN ĐẦU TIÊN nhìn thấy dưới thanh sticky
+  const updateSettingsWithAnchor = useCallback(
+    (patch) => {
+      if (step === 3 && activeImage) {
+        const stickyBottom =
+          (settings.stickyToolbar ? headerHeight + toolbarHeight : headerHeight) + 8;
+        const candidates = Array.from(document.querySelectorAll('[data-anchor-id]'));
+        const firstVisible = candidates.find((el) => {
+          const r = el.getBoundingClientRect();
+          return r.bottom > stickyBottom && r.top < window.innerHeight;
+        });
+        if (firstVisible) {
+          scrollAnchorRef.current = {
+            anchorId: firstVisible.getAttribute('data-anchor-id'),
+            topBefore: firstVisible.getBoundingClientRect().top,
+          };
+        } else {
+          const cardEl = cardTopRefs.current.get(activeImage.id);
+          if (cardEl) {
+            scrollAnchorRef.current = {
+              fallbackImageId: activeImage.id,
+              topBefore: cardEl.getBoundingClientRect().top,
+            };
+          }
+        }
       }
+      setSettings((prev) => ({ ...prev, ...(typeof patch === 'function' ? patch(prev) : patch) }));
+    },
+    [step, activeImage, settings.stickyToolbar, headerHeight, toolbarHeight]
+  );
+
+  useLayoutEffect(() => {
+    const anchor = scrollAnchorRef.current;
+    if (!anchor) return;
+    scrollAnchorRef.current = null;
+    let el = null;
+    if (anchor.anchorId) {
+      const escapedId =
+        typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+          ? CSS.escape(anchor.anchorId)
+          : String(anchor.anchorId).replace(/["\\]/g, '\\$&');
+      el = document.querySelector(`[data-anchor-id="${escapedId}"]`);
+    } else if (anchor.fallbackImageId) {
+      el = cardTopRefs.current.get(anchor.fallbackImageId);
     }
-
-    const nextIdx = nextSavedIds.size + 1;
-    const fresh = createEmptyBatch(nextIdx);
-
-    if (toSaveBatch) {
-      saveBatchToDb(toSaveBatch);
-      savedBatchIdsRef.current = nextSavedIds;
-      setSavedBatchIds(nextSavedIds);
-    } else if (toDiscardId) {
-      deleteBatchFromDb(toDiscardId);
+    if (!el) return;
+    const delta = el.getBoundingClientRect().top - anchor.topBefore;
+    if (Math.abs(delta) > 1) {
+      window.scrollBy({ top: delta, behavior: 'instant' });
     }
+  }, [
+    settings.layoutMode,
+    settings.showPinyin,
+    settings.pinyinDisplay,
+    settings.showTranslation,
+    settings.fontSize,
+  ]);
 
-    setBatches((prev) => {
-      const cleaned = prev
-        .filter((b) => b.id !== toDiscardId)
-        .map((b) => (toSaveBatch && b.id === toSaveBatch.id ? toSaveBatch : b));
-      return [fresh, ...cleaned];
-    });
-
-    activeBatchIdRef.current = fresh.id;
-    setActiveBatchId(fresh.id);
-    setStep(1);
-    setSelectedImageIdx(0);
-    setShowAllResults(false);
-    setVocabPopup(null);
-
-    if (savedTitle) {
-      showToast(`Đã lưu "${savedTitle}" vào lịch sử và mở đợt mới.`, 'success');
-    } else if (discardedTitle) {
-      showToast(`Không lưu "${discardedTitle}". Đã mở đợt mới.`, 'warning');
-    } else {
-      showToast('Đã mở đợt mới.', 'success');
-    }
-  }, [showToast]);
-
-  // Thêm tệp ảnh vào đợt hiện tại
+  // Nạp ảnh từ File/Paste/Camera
   const handleAddFiles = useCallback(
     async (fileList) => {
-      const arr = Array.from(fileList || []).filter(isImageFile);
-      if (arr.length === 0) {
-        showToast('Vui lòng chọn tệp hình ảnh hợp lệ (PNG, JPG, WEBP, HEIC).', 'warning');
+      if (!activeBatch) return;
+      const files = Array.from(fileList || []).filter(isImageFile);
+      if (files.length === 0) {
+        showToast('Không tìm thấy tệp ảnh hợp lệ nào.', 'warning');
         return;
       }
-      const cur = batchesRef.current.find((b) => b.id === activeBatchIdRef.current);
-      const existingCount = cur?.images?.length || 0;
-      const room = MAX_IMAGES_PER_BATCH - existingCount;
-      if (room <= 0) {
-        showToast(`Mỗi đợt chỉ hỗ trợ tối đa ${MAX_IMAGES_PER_BATCH} ảnh.`, 'warning');
+      const remain = MAX_IMAGES_PER_BATCH - (activeBatch.images?.length || 0);
+      if (remain <= 0) {
+        showToast(`Mỗi đợt tối đa ${MAX_IMAGES_PER_BATCH} ảnh. Hãy tạo Đợt mới!`, 'warning');
         return;
       }
-      const accepted = arr.slice(0, room);
+      const slice = files.slice(0, remain);
       const newItems = [];
-      for (const f of accepted) {
+      for (const file of slice) {
         try {
-          const dataUrl = await readFileAsDataUrl(f);
+          const dataUrl = await readFileAsDataUrl(file);
           newItems.push({
             id: uid('img'),
-            name: f.name || `anh_${Date.now()}.png`,
+            name: file.name || `Anh_${Date.now()}.png`,
             dataUrl,
             rawText: '',
             translation: null,
-            status: 'idle', // idle | processing | done | error
+            status: 'idle',
+            isRefreshing: false,
+            vocabTruncated: false,
+            revision: 0,
+            lastRescanAt: null,
+            finishReason: '',
             statusNote: '',
             errorMsg: '',
-            durationMs: 0,
           });
-        } catch {
-          // Bỏ qua tệp hỏng
+        } catch (err) {
+          showToast(err.message || 'Lỗi đọc ảnh.', 'error');
         }
       }
       if (newItems.length > 0) {
-        updateActiveBatch((b) => ({ ...b, images: [...(b.images || []), ...newItems] }));
-        showToast(
-          `Đã thêm ${newItems.length} ảnh.${arr.length > room ? ` (Bỏ qua ${arr.length - room} ảnh vượt quá giới hạn)` : ''}`,
-          'success'
-        );
+        updateBatchById(activeBatch.id, (b) => ({
+          ...b,
+          images: [...(b.images || []), ...newItems],
+        }));
+        if (!activeImageId) setActiveImageId(newItems[0].id);
+        showToast(`Đã nạp ${newItems.length} ảnh vào ${activeBatch.title}.`, 'success');
       }
     },
-    [updateActiveBatch, showToast]
+    [activeBatch, activeImageId, showToast, updateBatchById]
   );
 
-  // Dán ảnh nhanh từ Clipboard bằng Ctrl+V
+  // Dán ảnh Ctrl+V
   useEffect(() => {
     const onPaste = (e) => {
-      const tag = (e.target?.tagName || '').toLowerCase();
-      if (tag === 'input' || tag === 'textarea') return;
-      const items = e.clipboardData?.items;
-      if (!items) return;
-      const imgFiles = [];
-      for (const item of items) {
-        if (item.kind === 'file' && item.type.startsWith('image/')) {
-          const f = item.getAsFile();
-          if (f) imgFiles.push(f);
-        }
-      }
+      if (step !== 1) return;
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      const items = Array.from(e.clipboardData?.items || []);
+      const imgFiles = items
+        .filter((it) => it.kind === 'file' && it.type.startsWith('image/'))
+        .map((it) => it.getAsFile())
+        .filter(Boolean);
       if (imgFiles.length > 0) {
         e.preventDefault();
         handleAddFiles(imgFiles);
@@ -5297,32 +6796,68 @@ function DichPhonTheApp() {
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [handleAddFiles]);
+  }, [step, handleAddFiles]);
 
-  // Helper sao chép vào clipboard
-  const handleCopyText = useCallback(
-    async (text, successMsg = 'Đã sao chép vào clipboard.') => {
-      try {
-        await navigator.clipboard.writeText(String(text || ''));
-        showToast(successMsg, 'success');
-      } catch {
-        const ta = document.createElement('textarea');
-        ta.value = String(text || '');
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        document.body.removeChild(ta);
-        showToast(successMsg, 'success');
+  // [Bản vá QA #7] Đồng bộ savedBatchIdsRef NGAY LẬP TỨC trước await saveBatchToDb
+  const handleNewBatch = async () => {
+    const curDraft = batchesRef.current.find((b) => !savedBatchIdsRef.current.has(b.id));
+    const nextSaved = new Set(savedBatchIdsRef.current);
+    let keptBatches = batchesRef.current.filter((b) => savedBatchIdsRef.current.has(b.id));
+
+    if (curDraft && (curDraft.images?.length || 0) > 0 && saveHistoryRef.current) {
+      nextSaved.add(curDraft.id);
+      savedBatchIdsRef.current = new Set(nextSaved);
+      await saveBatchToDb(curDraft);
+      keptBatches = [curDraft, ...keptBatches];
+      showToast(`Đã lưu "${curDraft.title}" vào lịch sử và mở đợt mới.`, 'success');
+    } else if (curDraft && (curDraft.images?.length || 0) > 0 && !saveHistoryRef.current) {
+      // Hủy mọi tác vụ nền của đợt nháp sắp bị bỏ
+      for (const im of curDraft.images || []) {
+        inFlightControllersRef.current.get(im.id)?.abort();
+        inFlightControllersRef.current.delete(im.id);
       }
-    },
-    [showToast]
-  );
+      showToast(`Đã bỏ qua "${curDraft.title}" (không lưu) và mở đợt mới.`, 'warning');
+    }
 
-  // Xử lý pool song song kèm giãn nhịp nhỏ giữa các luồng để hạn chế 503
-  const runPool = async (items, concurrency, worker) => {
+    const fresh = createEmptyBatch(nextSaved.size + 1);
+    savedBatchIdsRef.current = new Set(nextSaved);
+    saveHistoryRef.current = false;
+    setSavedBatchIds(nextSaved);
+    setBatches([fresh, ...keptBatches]);
+    setActiveBatchId(fresh.id);
+    setActiveImageId(null);
+    setSaveHistoryEnabled(false);
+    setStep(1);
+    setVocabPopup(null);
+  };
+
+  const handleToggleSaveHistory = () => {
+    setSaveHistoryEnabled((prev) => {
+      const next = !prev;
+      saveHistoryRef.current = next;
+      showToast(
+        next
+          ? 'Đã đánh dấu LƯU: Đợt này sẽ được lưu vào lịch sử khi bấm "Đợt mới".'
+          : 'Đã chuyển sang KHÔNG LƯU: Đợt này sẽ không được lưu khi bấm "Đợt mới".',
+        next ? 'success' : 'warning'
+      );
+      return next;
+    });
+  };
+
+  const ensureApiKey = () => {
+    if (!settings.apiKey?.trim()) {
+      showToast('Vui lòng nhập API Key trong "Cài đặt AI" trước khi quét & dịch.', 'warning');
+      setSettingsOpen(true);
+      return false;
+    }
+    return true;
+  };
+
+  const runWithConcurrency = async (items, limit, worker) => {
+    const safeLimit = Math.max(1, Math.min(limit || 3, items.length || 1));
     let cursor = 0;
-    const workers = Array.from({ length: Math.min(concurrency, items.length) }, async (_, wIdx) => {
-      if (wIdx > 0) await sleep(wIdx * 320);
+    const workers = Array.from({ length: safeLimit }, async () => {
       while (cursor < items.length) {
         const idx = cursor;
         cursor += 1;
@@ -5332,633 +6867,918 @@ function DichPhonTheApp() {
     await Promise.all(workers);
   };
 
-  // Kiểm tra API Key trước khi chạy
-  const ensureApiKey = useCallback(() => {
-    if (!settings.apiKey?.trim()) {
-      setSettingsOpen(true);
-      showToast('Vui lòng nhập API Key trong Cài đặt AI trước khi quét & dịch.', 'warning');
-      return false;
-    }
-    return true;
-  }, [settings.apiKey, showToast]);
+  // Bước 2: OCR toàn bộ hoặc 1 ảnh (có đếm tác vụ song song & AbortController)
+  const handleRunOcrAll = async (onlyImageId = null, forceRefresh = false, overrideDataUrl = null) => {
+    if (!activeBatch || !ensureApiKey()) return;
+    const targets = onlyImageId
+      ? activeImages.filter((im) => im.id === onlyImageId)
+      : activeImages.filter((im) => !im.rawText?.trim() || forceRefresh);
 
-  // Bổ sung Pinyin thiếu cho 1 ảnh
-  const handleFixPinyin = useCallback(
-    async (imageId, targetBatchId = null, { silent = false } = {}) => {
-      if (!settings.apiKey?.trim()) {
-        if (!silent) ensureApiKey();
+    if (targets.length === 0) {
+      setStep(2);
+      return;
+    }
+
+    beginJob('ocr');
+    if (!onlyImageId) setStep(2);
+    const bId = activeBatch.id;
+    let okCount = 0;
+
+    try {
+      await runWithConcurrency(targets, settings.concurrency || 3, async (im) => {
+        if (forceRefresh) invalidateImageCaches(im.id);
+        const attempt = forceRefresh ? (rescanCountRef.current.get(im.id) || 0) + 1 : 0;
+        if (forceRefresh) rescanCountRef.current.set(im.id, attempt);
+
+        inFlightControllersRef.current.get(im.id)?.abort();
+        const jobCtrl = new AbortController();
+        inFlightControllersRef.current.set(im.id, jobCtrl);
+
+        updateImageInBatch(bId, im.id, {
+          status: im.rawText ? im.status : 'processing',
+          isRefreshing: true,
+          statusNote: forceRefresh ? 'Đang quét OCR lại...' : 'Đang quét OCR...',
+          errorMsg: '',
+        });
+        try {
+          const text = await callOcrOnlyApi(overrideDataUrl || im.dataUrl, settings, {
+            forceRefresh,
+            retryAttempt: attempt,
+            signal: jobCtrl.signal,
+            onStatus: (note) => {
+              if (!jobCtrl.signal.aborted) updateImageInBatch(bId, im.id, { statusNote: note });
+            },
+          });
+          if (jobCtrl.signal.aborted) return;
+          if (!text.trim()) throw new Error('Không trích xuất được chữ nào từ ảnh.');
+          updateImageInBatch(bId, im.id, {
+            rawText: text,
+            status: im.translation ? 'done' : 'idle',
+            isRefreshing: false,
+            statusNote: '',
+            errorMsg: '',
+          });
+          okCount += 1;
+        } catch (err) {
+          if (jobCtrl.signal.aborted || err?.isUserAbort) return;
+          updateImageInBatch(bId, im.id, {
+            status: im.translation ? 'done' : im.rawText ? 'idle' : 'error',
+            isRefreshing: false,
+            statusNote: '',
+            errorMsg: err.message || 'Lỗi OCR.',
+          });
+        } finally {
+          if (inFlightControllersRef.current.get(im.id) === jobCtrl) {
+            inFlightControllersRef.current.delete(im.id);
+          }
+        }
+      });
+
+      if (okCount > 0 || targets.length > 0) {
+        showToast(
+          `Hoàn tất quét OCR ${okCount}/${targets.length} ảnh.`,
+          okCount > 0 ? 'success' : 'error'
+        );
+      }
+    } finally {
+      endJob('ocr');
+    }
+  };
+
+  // Gộp 1 lượt: OCR + Dịch đủ 100% + Completeness Check + AbortController + Validation + allowShorter
+  const handleRunTranslateAll = async (
+    onlyImageId = null,
+    preferExistingRaw = false,
+    { forceRefresh = false, overrideDataUrl = null, allowShorter = false } = {}
+  ) => {
+    if (!activeBatch || !ensureApiKey()) return;
+    const isSingle = Boolean(onlyImageId);
+    const targets = isSingle
+      ? activeImages.filter((im) => im.id === onlyImageId)
+      : activeImages.filter((im) => im.status !== 'done' || !im.translation || forceRefresh);
+
+    const listToRun = targets.length > 0 ? targets : isSingle ? [] : activeImages;
+
+    if (listToRun.length === 0) {
+      setStep(3);
+      return;
+    }
+
+    beginJob('translate');
+    if (!isSingle) setStep(3);
+    const bId = activeBatch.id;
+    const isSequential = activeImages.length > 1;
+    let okCount = 0;
+
+    if (isSingle && !activeImageId) setActiveImageId(onlyImageId);
+
+    try {
+      await runWithConcurrency(listToRun, settings.concurrency || 3, async (im) => {
+        const hasValidOld = Boolean(im.translation && im.rawText?.trim());
+        const nextRetryCount = forceRefresh ? (rescanCountRef.current.get(im.id) || 0) + 1 : 0;
+
+        if (forceRefresh) {
+          invalidateImageCaches(im.id);
+          rescanCountRef.current.set(im.id, nextRetryCount);
+          if (vocabPopup?.imageId === im.id) {
+            setVocabPopup(null);
+          }
+        }
+
+        // [Bản vá QA #5] Hủy request cũ của ảnh này nếu còn chạy và cấp AbortController mới
+        inFlightControllersRef.current.get(im.id)?.abort();
+        const jobCtrl = new AbortController();
+        inFlightControllersRef.current.set(im.id, jobCtrl);
+
+        updateImageInBatch(bId, im.id, {
+          status: hasValidOld ? 'done' : 'processing',
+          isRefreshing: true,
+          statusNote: forceRefresh
+            ? `Đang quét & dịch lại (lần ${nextRetryCount})...`
+            : preferExistingRaw && im.rawText?.trim()
+            ? 'Đang dịch đầy đủ 100%...'
+            : 'Đang quét & dịch đủ câu...',
+          errorMsg: '',
+        });
+
+        try {
+          const useRaw = preferExistingRaw && !forceRefresh && Boolean(im.rawText?.trim());
+          const sourceDataUrl = overrideDataUrl || im.dataUrl;
+
+          const res = useRaw
+            ? await callTranslateTextApi(im.rawText, settings, {
+                forceRefresh,
+                retryAttempt: nextRetryCount,
+                signal: jobCtrl.signal,
+                onStatus: (note) => {
+                  if (!jobCtrl.signal.aborted) updateImageInBatch(bId, im.id, { statusNote: note });
+                },
+              })
+            : await callCombinedOcrAndTranslateApi(sourceDataUrl, settings, isSequential, {
+                forceRefresh,
+                retryAttempt: nextRetryCount,
+                signal: jobCtrl.signal,
+                onStatus: (note) => {
+                  if (!jobCtrl.signal.aborted) updateImageInBatch(bId, im.id, { statusNote: note });
+                },
+              });
+
+          if (jobCtrl.signal.aborted) return;
+
+          // Khi vừa Crop ảnh nhỏ hơn (allowShorter = true), không áp ngưỡng giữ 45% số chữ Hán cũ
+          const checkValid = validateTranslationPayload(
+            res,
+            hasValidOld && !allowShorter ? im.rawText : '',
+            { allowShorter }
+          );
+          if (!checkValid.valid) {
+            throw new Error(`Kết quả mới không hợp lệ (${checkValid.reason}).`);
+          }
+
+          const completeness = checkTranslationCompleteness(
+            res.rawText,
+            res.translation,
+            res.finishReason
+          );
+
+          const nextRev = (im.revision || 0) + 1;
+          imageResultCacheRef.current.set(im.id, {
+            revision: nextRev,
+            rawText: res.rawText,
+            translation: res.translation,
+            updatedAt: Date.now(),
+          });
+
+          updateImageInBatch(bId, im.id, {
+            rawText: res.rawText || im.rawText,
+            translation: res.translation,
+            status: 'done',
+            isRefreshing: false,
+            vocabTruncated: Boolean(res.vocabTruncated),
+            revision: nextRev,
+            lastRescanAt: Date.now(),
+            finishReason: res.finishReason || 'STOP',
+            statusNote: '',
+            errorMsg: '',
+          });
+
+          if (isSingle) {
+            const vocabCnt = res.translation.vocabulary_breakdown?.length || 0;
+            const pct = Math.round(completeness.coverageRatio * 100);
+            showToast(
+              `${forceRefresh ? 'Đã quét & dịch lại thành công' : 'Hoàn tất'}: ${completeness.matchedCount}/${completeness.expectedCount} câu (${pct}%) • ${vocabCnt} từ vựng.`,
+              completeness.isComplete ? 'success' : 'warning'
+            );
+          }
+
+          okCount += 1;
+        } catch (err) {
+          if (jobCtrl.signal.aborted || err?.isUserAbort) return;
+          updateImageInBatch(bId, im.id, {
+            status: hasValidOld ? 'done' : 'error',
+            isRefreshing: false,
+            statusNote: '',
+            errorMsg: err.message || 'Lỗi xử lý AI.',
+          });
+          if (isSingle) {
+            showToast(err.message || 'Không thể quét & dịch lại ảnh này.', 'error');
+          }
+        } finally {
+          if (inFlightControllersRef.current.get(im.id) === jobCtrl) {
+            inFlightControllersRef.current.delete(im.id);
+          }
+        }
+      });
+
+      if (!isSingle && okCount > 0) {
+        showToast(`Đã hoàn tất dịch ${okCount}/${listToRun.length} ảnh.`, 'success');
+      }
+      if (!isSingle && activeImages[0] && !activeImageId) setActiveImageId(activeImages[0].id);
+    } finally {
+      endJob('translate');
+    }
+  };
+
+  // [Bản vá QA #7] Dịch bù theo từng imageId độc lập (Set)
+  const handleCompleteMissingTranslation = async (imageId) => {
+    if (!activeBatch || !ensureApiKey()) return;
+    const reqBatchId = activeBatch.id;
+    const im = activeImages.find((x) => x.id === imageId);
+    if (!im || !im.rawText || completingTransIds.has(im.id)) return;
+
+    const comp = checkTranslationCompleteness(im.rawText, im.translation, im.finishReason || '');
+    if (comp.missingUnits.length === 0) {
+      showToast('Tất cả câu đã được dịch đầy đủ.', 'success');
+      return;
+    }
+
+    const reqImageId = im.id;
+    setCompletingTransIds((prev) => {
+      const next = new Set(prev);
+      next.add(reqImageId);
+      return next;
+    });
+    try {
+      const additions = await callCompleteMissingSegmentsApi(
+        im.rawText,
+        comp.missingUnits,
+        settings,
+        {
+          temperature: 0.45,
+          bypassStrategyCache: true,
+        }
+      );
+      if (additions.length === 0) {
+        showToast('AI chưa trả về câu dịch bù nào mới, hãy thử bấm "Quét & Dịch lại".', 'warning');
         return;
       }
-      const bId = targetBatchId || activeBatchIdRef.current;
-      const batch = batchesRef.current.find((b) => b.id === bId);
-      const img = batch?.images?.find((x) => x.id === imageId);
-      if (!img || !img.rawText) return;
-      const pData = buildContextualPinyinData(img.rawText, img.translation);
-      if (pData.coverage.missing.length === 0) return;
+      const nextSegs = mergeAlignedSegments(
+        im.rawText,
+        im.translation?.aligned_segments || [],
+        additions
+      );
+      updateImageInBatch(reqBatchId, reqImageId, (prev) => ({
+        finishReason: 'STOP',
+        revision: (prev.revision || 0) + 1,
+        translation: {
+          ...(prev.translation || {}),
+          aligned_segments: nextSegs,
+        },
+      }));
+      showToast(`Đã dịch bù thành công ${additions.length} câu còn thiếu!`, 'success');
+    } catch (err) {
+      showToast(err.message || 'Lỗi khi dịch bù câu thiếu.', 'error');
+    } finally {
+      setCompletingTransIds((prev) => {
+        const next = new Set(prev);
+        next.delete(reqImageId);
+        return next;
+      });
+    }
+  };
 
-      setFixingPinyinIds((p) => ({ ...p, [imageId]: true }));
+  // [Bản vá QA #2 & #3] Chặn race condition bằng lookupReqIdRef & giữ nguyên isLinked / baseForm / sepNote
+  const handleQuickWordLookup = useCallback(
+    async (rawWord, contextSentence = '', isManualForce = false) => {
+      if (!activeBatch || !activeImage) return;
+      const reqImageId = activeImage.id;
+      const reqBatchId = activeBatch.id;
+      const word = String(rawWord || '').trim();
+      const normKey = normalizeVocabKey(word);
+      if (!normKey) return;
+
+      const cacheKey = `${reqImageId}::${normKey}`;
+      if (
+        !isManualForce &&
+        (wordLookupCacheRef.current.has(cacheKey) || failedLookupKeysRef.current.has(cacheKey))
+      ) {
+        return;
+      }
+      if (!settings.apiKey?.trim()) {
+        setLookupError('Chưa có API Key — mở Cài đặt AI để tra nhanh từ này.');
+        return;
+      }
+
+      const reqId = ++lookupReqIdRef.current;
+      setIsLookingUpWord(true);
+      setLookupError('');
+
       try {
-        const map = await callMissingPinyinApi(img.rawText, pData.coverage.missing, settings);
-        updateImageInBatch(bId, imageId, (prev) => ({
-          ...prev,
+        const freshEntry = await callQuickWordLookupApi(word, contextSentence || word, settings);
+        wordLookupCacheRef.current.set(cacheKey, freshEntry);
+        failedLookupKeysRef.current.delete(cacheKey);
+        updateImageInBatch(reqBatchId, reqImageId, (prev) => ({
           translation: {
             ...(prev.translation || {}),
-            pinyin_char_map: { ...(prev.translation?.pinyin_char_map || {}), ...map },
+            vocabulary_breakdown: mergeVocabLists(prev.translation?.vocabulary_breakdown || [], [
+              freshEntry,
+            ]),
           },
         }));
-        if (!silent) showToast('Đã bổ sung Pinyin còn thiếu.', 'success');
-      } catch (err) {
-        if (!silent) showToast(err.message || 'Không thể bổ sung Pinyin.', 'error');
-      } finally {
-        setFixingPinyinIds((p) => {
-          const n = { ...p };
-          delete n[imageId];
-          return n;
-        });
-      }
-    },
-    [settings, ensureApiKey, updateImageInBatch, showToast]
-  );
-
-  // Bổ sung từ vựng thiếu cho 1 ảnh
-  const handleFixVocab = useCallback(
-    async (imageId, targetBatchId = null, { silent = false } = {}) => {
-      if (!settings.apiKey?.trim()) {
-        if (!silent) ensureApiKey();
-        return;
-      }
-      const bId = targetBatchId || activeBatchIdRef.current;
-      const batch = batchesRef.current.find((b) => b.id === bId);
-      const img = batch?.images?.find((x) => x.id === imageId);
-      if (!img || !img.rawText) return;
-      const cov = computeVocabCoverage(img.rawText, img.translation?.vocabulary_breakdown || []);
-      if (cov.missing.length === 0) return;
-
-      setFixingVocabIds((p) => ({ ...p, [imageId]: true }));
-      try {
-        const additions = await callMissingVocabApi(img.rawText, cov.missing, settings);
-        updateImageInBatch(bId, imageId, (prev) => {
-          const prevTr = prev.translation || {};
+        setVocabPopup((prev) => {
+          if (
+            !prev ||
+            prev.imageId !== reqImageId ||
+            normalizeVocabKey(prev.entry?.term) !== normKey
+          ) {
+            return prev;
+          }
           return {
             ...prev,
-            translation: {
-              ...prevTr,
-              vocabulary_breakdown: mergeVocabLists(prevTr.vocabulary_breakdown || [], additions),
+            entry: {
+              ...freshEntry,
+              word: prev.entry?.isLinked ? prev.entry.word || freshEntry.word : freshEntry.word,
+              term: prev.entry?.isLinked ? prev.entry.term || freshEntry.term : freshEntry.term,
+              isLinked: Boolean(
+                prev.entry?.isLinked || freshEntry.isLinked || freshEntry.linked_parts?.length >= 2
+              ),
+              baseForm: prev.entry?.baseForm || freshEntry.baseForm || '',
+              sepNote: prev.entry?.sepNote || freshEntry.sepNote || '',
             },
           };
         });
-        if (!silent) showToast('Đã bổ sung từ vựng còn thiếu.', 'success');
       } catch (err) {
-        if (!silent) showToast(err.message || 'Không thể bổ sung từ vựng.', 'error');
+        failedLookupKeysRef.current.add(cacheKey);
+        if (lookupReqIdRef.current === reqId) {
+          setLookupError(err.message || 'Không thể tra nhanh từ này.');
+        }
       } finally {
-        setFixingVocabIds((p) => {
-          const n = { ...p };
-          delete n[imageId];
-          return n;
-        });
+        if (lookupReqIdRef.current === reqId) {
+          setIsLookingUpWord(false);
+        }
       }
     },
-    [settings, ensureApiKey, updateImageInBatch, showToast]
+    [activeBatch, activeImage, settings, updateImageInBatch]
   );
 
-  // Chuẩn hóa Hán-Việt & Từ loại về 100% Tiếng Việt
-  const handleFixVocabVi = useCallback(
-    async (imageId, targetBatchId = null, { silent = false } = {}) => {
-      if (!settings.apiKey?.trim()) {
-        if (!silent) ensureApiKey();
-        return;
-      }
-      const bId = targetBatchId || activeBatchIdRef.current;
-      const batch = batchesRef.current.find((b) => b.id === bId);
-      const img = batch?.images?.find((x) => x.id === imageId);
-      if (!img || !img.translation?.vocabulary_breakdown) return;
-      const bad = img.translation.vocabulary_breakdown.filter(isVocabNeedingViFix);
-      if (bad.length === 0) return;
+  // Mở popup tra cứu từ — giữ nguyên cờ isLinked/baseForm/sepNote & chống stale spinner
+  const handleOpenVocab = useCallback(
+    (entry, rect, contextSentence = '') => {
+      if (!entry || !activeImage) return;
+      const term = entry.word || entry.term || '';
+      const normKey = normalizeVocabKey(term);
+      const cacheKey = `${activeImage.id}::${normKey}`;
+      const cached = wordLookupCacheRef.current.get(cacheKey);
+      const liveFromList = lookupVocabEntry(term, activeImage.translation?.vocabulary_breakdown || []);
+      const mergedBase = cached || liveFromList || entry;
+      const bestEntry = {
+        ...mergedBase,
+        word: entry.isLinked ? entry.word || mergedBase.word : mergedBase.word || mergedBase.term,
+        term: entry.isLinked ? entry.term || mergedBase.term : mergedBase.term || mergedBase.word,
+        isLinked: Boolean(
+          entry.isLinked || mergedBase.isLinked || mergedBase.linked_parts?.length >= 2
+        ),
+        baseForm: entry.baseForm || mergedBase.baseForm || '',
+        sepNote: entry.sepNote || mergedBase.sepNote || '',
+      };
 
-      setFixingViIds((p) => ({ ...p, [imageId]: true }));
+      // Hủy hiệu ứng spinner/lỗi của lượt tra trước nếu đang mở từ mới
+      lookupReqIdRef.current += 1;
+      setIsLookingUpWord(false);
+      setLookupError('');
+      setVocabPopup({
+        id: uid('pop'),
+        imageId: activeImage.id,
+        entry: bestEntry,
+        rect,
+        contextSentence: contextSentence || term,
+      });
+
+      if (
+        isVocabEntryIncomplete(bestEntry) &&
+        !failedLookupKeysRef.current.has(cacheKey) &&
+        settings.apiKey?.trim()
+      ) {
+        handleQuickWordLookup(term, contextSentence || term, false);
+      }
+    },
+    [activeImage, settings.apiKey, handleQuickWordLookup]
+  );
+
+  // Tự động chuẩn hóa các mục Hán-Việt / Từ loại còn sót chữ Hán
+  useEffect(() => {
+    if (step !== 3 || !activeBatch || !activeImage || activeImage.status !== 'done') return;
+    if (!settings.apiKey?.trim()) return;
+    if (autoFixedViImagesRef.current.has(activeImage.id)) return;
+
+    const vocab = activeImage.translation?.vocabulary_breakdown || [];
+    const badEntries = vocab.filter(isVocabNeedingViFix);
+    if (badEntries.length === 0) return;
+
+    autoFixedViImagesRef.current.add(activeImage.id);
+    const bId = activeBatch.id;
+    const imId = activeImage.id;
+
+    (async () => {
       try {
-        const fixedItems = await callFixVocabViApi(bad, settings);
-        const map = new Map();
-        for (const it of fixedItems) {
-          const k = compactKey(it.t || it.term || '');
-          if (k) map.set(k, it);
-        }
-        updateImageInBatch(bId, imageId, (prev) => {
-          const prevList = prev.translation?.vocabulary_breakdown || [];
-          const nextList = prevList.map((v) => {
-            const match = map.get(compactKey(v.term));
-            if (!match) return { ...v, pos: normalizePosToVi(v.pos) };
+        const fixed = await callFixVocabViApi(badEntries, settings);
+        if (!Array.isArray(fixed) || fixed.length === 0) return;
+        const fixMap = new Map(
+          fixed
+            .filter((it) => isPlainObject(it) && (it.word || it.t))
+            .map((it) => [normalizeVocabKey(it.word || it.t), it])
+        );
+        updateImageInBatch(bId, imId, (prev) => {
+          const curVocab = Array.isArray(prev.translation?.vocabulary_breakdown)
+            ? prev.translation.vocabulary_breakdown
+            : [];
+          const nextVocab = curVocab.map((v) => {
+            if (!isPlainObject(v)) return v;
+            const rep = fixMap.get(normalizeVocabKey(v.word || v.term));
+            if (!rep) return v;
+            const hv = String(rep.han_viet || rep.h || '').trim();
+            const pos = normalizePosToVi(rep.type || rep.l || v.pos);
             return {
               ...v,
-              han_viet: !hasHanChar(match.h) && match.h ? String(match.h).trim() : v.han_viet,
-              pos: normalizePosToVi(match.l || v.pos),
+              han_viet: hv && !hasHanChar(hv) ? hv : v.han_viet,
+              pos,
+              type: pos,
             };
           });
           return {
-            ...prev,
-            translation: {
-              ...prev.translation,
-              vocabulary_breakdown: nextList,
-            },
+            translation: { ...prev.translation, vocabulary_breakdown: nextVocab },
           };
         });
-        if (!silent) showToast('Đã chuẩn hóa Hán-Việt & Từ loại sang Tiếng Việt.', 'success');
-      } catch (err) {
-        if (!silent) showToast(err.message || 'Không thể chuẩn hóa Hán-Việt.', 'error');
-      } finally {
-        setFixingViIds((p) => {
-          const n = { ...p };
-          delete n[imageId];
-          return n;
-        });
+      } catch {
+        // Bỏ qua lỗi chuẩn hóa nền
       }
-    },
-    [settings, ensureApiKey, updateImageInBatch, showToast]
-  );
+    })();
+  }, [step, activeBatch?.id, activeImage?.id, activeImage?.status, settings.apiKey, updateImageInBatch]);
 
-  // Chỉ trích xuất OCR (Bước 2)
-  const handleRunExtractOnly = useCallback(
-    async (onlyImageId = null) => {
-      if (!ensureApiKey()) return;
-      const bId = activeBatchIdRef.current;
-      const batch = batchesRef.current.find((b) => b.id === bId);
-      const targets = (batch?.images || []).filter((im) =>
-        onlyImageId ? im.id === onlyImageId : true
-      );
-      if (targets.length === 0) return;
+  // [Bản vá QA #7] Bổ sung từ vựng theo Set imageId
+  const handlePatchMissingVocab = async (targetImageId = null) => {
+    if (!activeBatch || !ensureApiKey()) return;
+    const im = targetImageId
+      ? activeImages.find((x) => x.id === targetImageId)
+      : activeImage;
+    if (!im || patchingVocabIds.has(im.id)) return;
 
-      setBusyAction(true);
-      if (!onlyImageId) setStep(2);
-
-      await runPool(targets, settings.concurrency, async (im) => {
-        const t0 = performance.now();
-        updateImageInBatch(bId, im.id, {
-          status: 'processing',
-          statusNote: 'Đang trích xuất...',
-          errorMsg: '',
-        });
-        try {
-          const rawText = await callOcrOnlyApi(im.dataUrl, settings, (note) =>
-            updateImageInBatch(bId, im.id, { statusNote: note })
-          );
-          updateImageInBatch(bId, im.id, {
-            rawText,
-            status: 'idle',
-            statusNote: '',
-            durationMs: Math.round(performance.now() - t0),
-          });
-        } catch (err) {
-          updateImageInBatch(bId, im.id, {
-            status: 'error',
-            statusNote: '',
-            errorMsg: err.message || 'Lỗi trích xuất OCR.',
-          });
-        }
-      });
-
-      setBusyAction(false);
-    },
-    [settings, ensureApiKey, updateImageInBatch]
-  );
-
-  // Quét & Dịch tất cả (hoặc 1 ảnh cụ thể) — 1 lượt gọi AI siêu tốc + 1 lượt quét vét nếu 503
-  const handleRunTranslateAll = useCallback(
-    async (onlyImageId = null, preferExistingRaw = false) => {
-      if (!ensureApiKey()) return;
-      const bId = activeBatchIdRef.current;
-      const batch = batchesRef.current.find((b) => b.id === bId);
-      const targets = (batch?.images || []).filter((im) =>
-        onlyImageId ? im.id === onlyImageId : true
-      );
-      if (targets.length === 0) return;
-
-      setBusyAction(true);
-      setStep(3);
-      if (onlyImageId) {
-        const idx = (batch.images || []).findIndex((x) => x.id === onlyImageId);
-        if (idx >= 0) setSelectedImageIdx(idx);
-      }
-
-      const failedIds = [];
-
-      const processOne = async (im) => {
-        const t0 = performance.now();
-        updateImageInBatch(bId, im.id, {
-          status: 'processing',
-          statusNote: 'Đang quét & dịch...',
-          errorMsg: '',
-        });
-        try {
-          const res =
-            preferExistingRaw && im.rawText?.trim()
-              ? await callTranslateTextApi(im.rawText, settings, (note) =>
-                  updateImageInBatch(bId, im.id, { statusNote: note })
-                )
-              : await callCombinedOcrAndTranslateApi(
-                  im.dataUrl,
-                  settings,
-                  Boolean(batch.isSequential),
-                  (note) => updateImageInBatch(bId, im.id, { statusNote: note })
-                );
-
-          updateImageInBatch(bId, im.id, {
-            rawText: res.rawText,
-            translation: res.translation,
-            status: 'done',
-            statusNote: '',
-            errorMsg: '',
-            durationMs: Math.round(performance.now() - t0),
-          });
-          return { ok: true, id: im.id };
-        } catch (err) {
-          const msg = err.message || 'Lỗi không xác định khi quét & dịch.';
-          updateImageInBatch(bId, im.id, {
-            status: 'error',
-            statusNote: '',
-            errorMsg: msg,
-          });
-          return { ok: false, id: im.id, retryable: /503|429|timeout|bận/i.test(msg) };
-        }
-      };
-
-      await runPool(targets, settings.concurrency, async (im) => {
-        const outcome = await processOne(im);
-        if (!outcome.ok && outcome.retryable) failedIds.push(im);
-      });
-
-      // Tự động quét vét 1 lượt nhẹ (1 ảnh/lượt) cho ảnh vừa dính 503/429
-      if (failedIds.length > 0) {
-        await sleep(1500);
-        for (const im of failedIds) {
-          await processOne(im);
-        }
-      }
-
-      setBusyAction(false);
-    },
-    [settings, ensureApiKey, updateImageInBatch]
-  );
-
-  // Mở khung tra từ nổi gần chữ vừa bấm (hoặc ở vị trí ghim)
-  const handleOpenVocab = useCallback(
-    ({ imageId, entry, linkedGroupKey, anchorRect }) => {
-      setVocabPopup({ imageId, entry, linkedGroupKey });
-      if (!popupPinned && anchorRect) {
-        const margin = 12;
-        let x = anchorRect.left;
-        let y = anchorRect.bottom + 8;
-        if (x + popupSize.w > window.innerWidth - margin) {
-          x = Math.max(margin, window.innerWidth - popupSize.w - margin);
-        }
-        if (y + popupSize.h > window.innerHeight - margin) {
-          y = Math.max(margin, anchorRect.top - popupSize.h - 8);
-        }
-        setPopupPos({ x: clamp(x, margin, Math.max(margin, window.innerWidth - popupSize.w - margin)), y });
-      }
-    },
-    [popupPinned, popupSize]
-  );
-
-  const popupLiveEntry = useMemo(() => {
-    if (!vocabPopup) return null;
-    const img = activeBatch?.images?.find((x) => x.id === vocabPopup.imageId);
-    if (!img) return vocabPopup.entry;
-    const match = (img.translation?.vocabulary_breakdown || []).find(
-      (v) => compactKey(v.term) === compactKey(vocabPopup.entry.term)
+    const cov = computeVocabCoverage(
+      im.rawText || '',
+      normalizeVocabList(im.translation?.vocabulary_breakdown || [])
     );
-    return match ? { ...vocabPopup.entry, ...match } : vocabPopup.entry;
-  }, [vocabPopup, activeBatch]);
+    if (cov.missing.length === 0) {
+      showToast('Tất cả chữ Hán trong ảnh đã có trong bảng từ vựng.', 'success');
+      return;
+    }
 
-  // Tự động chuẩn hóa Hán-Việt 1 lần khi mở popup trên từ cũ còn sót chữ Hán
-  useEffect(() => {
-    if (!vocabPopup || !popupLiveEntry || !settings.apiKey?.trim()) return;
-    if (!isVocabNeedingViFix(popupLiveEntry)) return;
-    const imgId = vocabPopup.imageId;
-    if (fixingViIds[imgId] || autoFixedViImagesRef.current.has(imgId)) return;
-    autoFixedViImagesRef.current.add(imgId);
-    handleFixVocabVi(imgId, null, { silent: true });
-  }, [vocabPopup, popupLiveEntry, settings.apiKey, fixingViIds, handleFixVocabVi]);
+    const reqBatchId = activeBatch.id;
+    const reqImageId = im.id;
+    setPatchingVocabIds((prev) => {
+      const next = new Set(prev);
+      next.add(reqImageId);
+      return next;
+    });
+    try {
+      const additions = await callMissingVocabApi(im.rawText, cov.missing, settings);
+      updateImageInBatch(reqBatchId, reqImageId, (prev) => ({
+        vocabTruncated: false,
+        translation: {
+          ...(prev.translation || {}),
+          vocabulary_breakdown: mergeVocabLists(
+            prev.translation?.vocabulary_breakdown || [],
+            additions
+          ),
+        },
+      }));
+      showToast(`Đã bổ sung ${additions.length} từ/cụm từ còn thiếu.`, 'success');
+    } catch (err) {
+      showToast(err.message || 'Không thể bổ sung từ thiếu.', 'error');
+    } finally {
+      setPatchingVocabIds((prev) => {
+        const next = new Set(prev);
+        next.delete(reqImageId);
+        return next;
+      });
+    }
+  };
 
-  // Tự động ẩn khung tra từ ngay khi bấm sang phím chức năng, vùng ngoài chữ phân tích hoặc phím tắt khác
-  useEffect(() => {
-    if (!vocabPopup) return;
+  // [Bản vá QA #7] Bổ sung Pinyin theo Set imageId
+  const handlePatchMissingPinyin = async (targetImageId = null) => {
+    if (!activeBatch || !ensureApiKey()) return;
+    const im = targetImageId
+      ? activeImages.find((x) => x.id === targetImageId)
+      : activeImage;
+    if (!im || patchingPinyinIds.has(im.id)) return;
 
-    const handleGlobalPointerDown = (e) => {
-      const target = e.target;
-      if (!(target instanceof Element)) return;
-      if (target.closest('[data-vocab-word="true"]')) return;
-      if (target.closest('[data-vocab-popup="true"]')) return;
-      setVocabPopup(null);
-    };
+    const pyData = buildContextualPinyinData(im.rawText || '', im.translation);
+    if (pyData.coverage.missing.length === 0) {
+      showToast('Đã có đủ Pinyin 100% chữ Hán.', 'success');
+      return;
+    }
 
-    const handleGlobalFocusIn = (e) => {
-      const target = e.target;
-      if (!(target instanceof Element)) return;
-      if (target.closest('[data-vocab-word="true"]')) return;
-      if (target.closest('[data-vocab-popup="true"]')) return;
-      setVocabPopup(null);
-    };
+    const reqBatchId = activeBatch.id;
+    const reqImageId = im.id;
+    setPatchingPinyinIds((prev) => {
+      const next = new Set(prev);
+      next.add(reqImageId);
+      return next;
+    });
+    try {
+      const extraMap = await callMissingPinyinApi(im.rawText, pyData.coverage.missing, settings);
+      const count = Object.keys(extraMap).length;
+      updateImageInBatch(reqBatchId, reqImageId, (prev) => ({
+        translation: {
+          ...(prev.translation || {}),
+          pinyin_char_map: {
+            ...(prev.translation?.pinyin_char_map || {}),
+            ...extraMap,
+          },
+        },
+      }));
+      showToast(`Đã bổ sung Pinyin cho ${count} chữ.`, 'success');
+    } catch (err) {
+      showToast(err.message || 'Không thể bổ sung Pinyin.', 'error');
+    } finally {
+      setPatchingPinyinIds((prev) => {
+        const next = new Set(prev);
+        next.delete(reqImageId);
+        return next;
+      });
+    }
+  };
 
-    const handleGlobalKeyDown = (e) => {
-      const target = e.target;
-      const insidePopup =
-        target instanceof Element && Boolean(target.closest('[data-vocab-popup="true"]'));
-      const insideWord =
-        target instanceof Element && Boolean(target.closest('[data-vocab-word="true"]'));
+  const handleCopyText = async (txt, label = 'Đã sao chép vào khay nhớ tạm.') => {
+    try {
+      await navigator.clipboard.writeText(txt);
+      showToast(label, 'success');
+    } catch {
+      showToast('Trình duyệt chặn thao tác sao chép.', 'warning');
+    }
+  };
 
-      if (e.key === 'Escape') {
-        setVocabPopup(null);
+  // [Bản vá QA #5] Xóa ảnh đồng thời hủy thật AbortController đang chạy của ảnh đó
+  const handleDeleteImage = (imgId) => {
+    if (!activeBatch) return;
+    setConfirmState({
+      open: true,
+      title: 'Xóa ảnh khỏi đợt',
+      message: 'Bạn có chắc muốn xóa ảnh này khỏi đợt hiện tại?',
+      confirmText: 'Xóa ảnh',
+      onConfirm: () => {
+        inFlightControllersRef.current.get(imgId)?.abort();
+        inFlightControllersRef.current.delete(imgId);
+        invalidateImageCaches(imgId);
+        updateBatchById(activeBatch.id, (b) => ({
+          ...b,
+          images: (b.images || []).filter((im) => im.id !== imgId),
+        }));
+        if (activeImageId === imgId) setActiveImageId(null);
+        if (vocabPopup?.imageId === imgId) setVocabPopup(null);
+        setConfirmState({ open: false });
+      },
+    });
+  };
+
+  const handleMoveImage = (idx, dir) => {
+    if (!activeBatch) return;
+    const targetIdx = idx + dir;
+    if (targetIdx < 0 || targetIdx >= activeImages.length) return;
+    updateBatchById(activeBatch.id, (b) => {
+      const arr = [...(b.images || [])];
+      const [moved] = arr.splice(idx, 1);
+      arr.splice(targetIdx, 0, moved);
+      return { ...b, images: arr };
+    });
+  };
+
+  const handleSelectBatch = (bId) => {
+    setActiveBatchId(bId);
+    const target = batches.find((b) => b.id === bId);
+    setActiveImageId(target?.images?.[0]?.id || null);
+    setVocabPopup(null);
+    if (target?.images?.some((im) => im.status === 'done' && im.translation)) {
+      setStep(3);
+    } else if (target?.images?.some((im) => im.rawText?.trim())) {
+      setStep(2);
+    } else {
+      setStep(1);
+    }
+  };
+
+  const handleDeleteBatch = (bId) => {
+    setConfirmState({
+      open: true,
+      title: 'Xóa đợt khỏi lịch sử',
+      message: 'Thao tác này sẽ xóa vĩnh viễn đợt dịch đã lưu khỏi bộ nhớ trình duyệt.',
+      confirmText: 'Xóa vĩnh viễn',
+      onConfirm: async () => {
+        const target = batchesRef.current.find((b) => b.id === bId);
+        for (const im of target?.images || []) {
+          inFlightControllersRef.current.get(im.id)?.abort();
+          inFlightControllersRef.current.delete(im.id);
+        }
+        await deleteBatchFromDb(bId);
+        const nextSaved = new Set(savedBatchIdsRef.current);
+        nextSaved.delete(bId);
+        savedBatchIdsRef.current = new Set(nextSaved);
+        setSavedBatchIds(nextSaved);
+        setBatches((prev) => prev.filter((b) => b.id !== bId));
+        if (activeBatchId === bId) {
+          const draft = batchesRef.current.find(
+            (b) => !savedBatchIdsRef.current.has(b.id) && b.id !== bId
+          );
+          if (draft) {
+            setActiveBatchId(draft.id);
+            setActiveImageId(draft.images?.[0]?.id || null);
+          } else {
+            const fresh = createEmptyBatch(1);
+            setBatches((prev) => [fresh, ...prev]);
+            setActiveBatchId(fresh.id);
+            setActiveImageId(null);
+            setStep(1);
+          }
+        }
+        setConfirmState({ open: false });
+        showToast('Đã xóa đợt dịch khỏi lịch sử.', 'success');
+      },
+    });
+  };
+
+  const handleExportBackup = () => {
+    const saved = batches.filter((b) => savedBatchIds.has(b.id));
+    const payload = { version: 1, exportedAt: Date.now(), folders, batches: saved };
+    triggerDownloadFile(
+      JSON.stringify(payload, null, 2),
+      `dich-phon-the-backup-${new Date().toISOString().slice(0, 10)}.json`,
+      'application/json'
+    );
+    showToast(`Đã xuất sao lưu ${saved.length} đợt đã lưu.`, 'success');
+  };
+
+  // [Bản vá QA #6] Validate từng phần tử null / sai cấu trúc khi nhập file backup JSON
+  const handleImportBackup = async (file) => {
+    try {
+      const txt = await file.text();
+      const data = JSON.parse(txt);
+      if (!isPlainObject(data)) {
+        throw new Error('Cấu trúc tệp backup không phải đối tượng JSON hợp lệ.');
+      }
+      const importedFolders = Array.isArray(data.folders)
+        ? data.folders.filter((f) => isPlainObject(f) && f.id && f.name)
+        : [];
+      const importedBatches = Array.isArray(data.batches)
+        ? data.batches
+            .filter((b) => isPlainObject(b) && b.id && Array.isArray(b.images))
+            .map((b) => ({
+              ...b,
+              images: b.images.filter((im) => isPlainObject(im) && im.id),
+            }))
+        : [];
+
+      if (importedFolders.length === 0 && importedBatches.length === 0) {
+        showToast('Không tìm thấy dữ liệu đợt dịch hoặc thư mục hợp lệ trong tệp JSON.', 'warning');
         return;
       }
 
-      if (['Control', 'Meta', 'Alt', 'Shift'].includes(e.key)) return;
-      if (insidePopup) return;
-      if (insideWord && (e.key === 'Enter' || e.key === ' ')) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') return;
-
-      if (
-        e.key === 'Tab' ||
-        /^F\d{1,2}$/.test(e.key) ||
-        e.ctrlKey ||
-        e.metaKey ||
-        e.altKey ||
-        [
-          'ArrowLeft',
-          'ArrowRight',
-          'ArrowUp',
-          'ArrowDown',
-          'PageUp',
-          'PageDown',
-          'Home',
-          'End',
-        ].includes(e.key)
-      ) {
-        setVocabPopup(null);
-      }
-    };
-
-    window.addEventListener('pointerdown', handleGlobalPointerDown, true);
-    window.addEventListener('focusin', handleGlobalFocusIn, true);
-    window.addEventListener('keydown', handleGlobalKeyDown, true);
-
-    return () => {
-      window.removeEventListener('pointerdown', handleGlobalPointerDown, true);
-      window.removeEventListener('focusin', handleGlobalFocusIn, true);
-      window.removeEventListener('keydown', handleGlobalKeyDown, true);
-    };
-  }, [vocabPopup]);
-
-  // Tự động đóng khung tra từ khi đổi bước, ảnh, chế độ hiển thị, mở hộp thoại hoặc chạy tác vụ khác
-  useEffect(() => {
-    setVocabPopup(null);
-  }, [
-    step,
-    selectedImageIdx,
-    activeBatchId,
-    showAllResults,
-    showOriginalInResults,
-    settingsOpen,
-    historyOpen,
-    editingImage,
-    previewImage,
-    confirmState.open,
-    busyAction,
-    settings.showPinyin,
-    settings.pinyinDisplay,
-    settings.showTranslation,
-    settings.layoutMode,
-    settings.stickyToolbar,
-    settings.theme,
-    settings.fontSize,
-  ]);
-
-  // Xuất sao lưu JSON (CHỈ xuất các đợt thực sự đã lưu trong savedBatchIds)
-  const handleExportBackup = useCallback(() => {
-    const savedBatches = batchesRef.current.filter((b) => savedBatchIdsRef.current.has(b.id));
-    const payload = {
-      app: APP_NAME,
-      exportedAt: new Date().toISOString(),
-      folders,
-      batches: savedBatches,
-    };
-    triggerDownloadFile(
-      JSON.stringify(payload),
-      `dich-phon-the-backup-${new Date().toISOString().slice(0, 10)}.json`,
-      'application/json;charset=utf-8'
-    );
-    showToast(`Đã xuất ${savedBatches.length} đợt đã lưu.`, 'success');
-  }, [folders, showToast]);
-
-  const handleImportBackup = useCallback(
-    async (file) => {
-      try {
-        const text = await file.text();
-        const data = JSON.parse(text);
-        const importedFolders = Array.isArray(data.folders) ? data.folders : [];
-        const importedBatches = Array.isArray(data.batches) ? data.batches : [];
-        for (const f of importedFolders) await saveFolderToDb(f);
-        for (const b of importedBatches) await saveBatchToDb(b);
-        setFolders((prev) => {
-          const map = new Map(prev.map((x) => [x.id, x]));
-          importedFolders.forEach((f) => map.set(f.id, f));
-          return Array.from(map.values());
-        });
-        setSavedBatchIds((prev) => {
-          const s = new Set(prev);
-          importedBatches.forEach((b) => s.add(b.id));
-          return s;
-        });
-        setBatches((prev) => {
-          const map = new Map(prev.map((x) => [x.id, x]));
-          importedBatches.forEach((b) => map.set(b.id, b));
-          return Array.from(map.values());
-        });
-        showToast(`Đã nhập ${importedBatches.length} đợt từ tệp sao lưu.`, 'success');
-      } catch {
-        showToast('Tệp JSON sao lưu không hợp lệ.', 'error');
-      }
-    },
-    [showToast]
-  );
-
-  // Thống kê nhanh của đợt hiện tại
-  const images = activeBatch?.images || [];
-  const safeIdx = clamp(selectedImageIdx, 0, Math.max(0, images.length - 1));
-  const doneCount = images.filter((im) => im.status === 'done').length;
-
-  const missingPinyinImages = useMemo(
-    () =>
-      images.filter(
-        (im) =>
-          im.status === 'done' &&
-          buildContextualPinyinData(im.rawText, im.translation).coverage.missing.length > 0
-      ),
-    [images]
-  );
-
-  const visibleResultImages = showAllResults
-    ? images.map((im, i) => ({ im, i }))
-    : images[safeIdx]
-    ? [{ im: images[safeIdx], i: safeIdx }]
-    : [];
-
-  const scrollTabs = (ref, delta) => {
-    ref.current?.scrollBy({ left: delta, behavior: 'smooth' });
+      for (const f of importedFolders) await saveFolderToDb(f);
+      for (const b of importedBatches) await saveBatchToDb(b);
+      setFolders((prev) => {
+        const m = new Map(prev.map((x) => [x.id, x]));
+        importedFolders.forEach((f) => m.set(f.id, f));
+        return Array.from(m.values());
+      });
+      const nextSaved = new Set(savedBatchIdsRef.current);
+      importedBatches.forEach((b) => nextSaved.add(b.id));
+      savedBatchIdsRef.current = new Set(nextSaved);
+      setSavedBatchIds(nextSaved);
+      setBatches((prev) => {
+        const m = new Map(prev.map((x) => [x.id, x]));
+        importedBatches.forEach((b) => m.set(b.id, b));
+        return Array.from(m.values());
+      });
+      showToast(`Đã nhập ${importedBatches.length} đợt dịch vào lịch sử.`, 'success');
+    } catch {
+      showToast('Tệp JSON sao lưu không hợp lệ.', 'error');
+    }
   };
 
-  // Chuyển tab ảnh ở Bước 3 và tự cuộn mượt lên đầu nếu đang đọc sâu phía dưới
-  const handleSelectStep3Image = useCallback((idx, disableAll = true) => {
-    setSelectedImageIdx(idx);
-    if (disableAll) setShowAllResults(false);
-    if ((window.scrollY || 0) > 120) {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-  }, []);
-
-  // Đo chiều cao thực tế thanh điều hướng ảnh ở Bước 3 để gắn hàng nút Pinyin/Nghĩa ngay bên dưới
-  useEffect(() => {
-    if (step !== 3 || !settings.stickyToolbar) {
-      setStep3BarHeight(0);
-      return;
-    }
-    const el = step3StickyRef.current;
-    if (!el) {
-      setStep3BarHeight(0);
-      return;
-    }
-    const update = () => setStep3BarHeight(Math.round(el.getBoundingClientRect().height));
-    update();
-    if (typeof ResizeObserver === 'undefined') {
-      window.addEventListener('resize', update);
-      return () => window.removeEventListener('resize', update);
-    }
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    window.addEventListener('resize', update);
-    return () => {
-      ro.disconnect();
-      window.removeEventListener('resize', update);
+  // [Bản vá QA #3] Giữ nguyên cờ isLinked, baseForm & sepNote sau khi bấm "Tra lại / Bổ sung ví dụ"
+  const popupLiveEntry = useMemo(() => {
+    if (!vocabPopup || !activeImage) return null;
+    const normKey = normalizeVocabKey(vocabPopup.entry?.term);
+    const cacheKey = `${activeImage.id}::${normKey}`;
+    const fromCache = wordLookupCacheRef.current.get(cacheKey);
+    const match = lookupVocabEntry(
+      vocabPopup.entry?.term,
+      activeImage.translation?.vocabulary_breakdown || []
+    );
+    const best = fromCache || match || vocabPopup.entry;
+    if (!best) return null;
+    return {
+      ...best,
+      word: vocabPopup.entry?.isLinked ? vocabPopup.entry.word || best.word : best.word,
+      term: vocabPopup.entry?.isLinked ? vocabPopup.entry.term || best.term : best.term,
+      isLinked: Boolean(
+        vocabPopup.entry?.isLinked || best.isLinked || best.linked_parts?.length >= 2
+      ),
+      baseForm: vocabPopup.entry?.baseForm || best.baseForm || '',
+      sepNote: vocabPopup.entry?.sepNote || best.sepNote || '',
     };
-  }, [
-    step,
-    settings.stickyToolbar,
-    images.length,
-    missingPinyinImages.length,
-    showOriginalInResults,
-    showAllResults,
-  ]);
+  }, [vocabPopup, activeImage]);
 
-  // Cảnh báo nhẹ nếu đóng/tải lại trang khi đang BẬT Lưu lịch sử và còn đợt nháp chưa bấm "Đợt mới"
-  useEffect(() => {
-    if (!saveHistoryEnabled || !draftBatch) return;
-    const onBeforeUnload = (e) => {
-      e.preventDefault();
-      e.returnValue = '';
-    };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [saveHistoryEnabled, draftBatch]);
+  const popupSuggestedCompound = useMemo(() => {
+    if (!vocabPopup || !activeImage) return null;
+    return findContainingCompoundVocab(
+      vocabPopup.entry?.term,
+      activeImage.translation?.vocabulary_breakdown || []
+    );
+  }, [vocabPopup, activeImage]);
 
-  // Nút gạt Lưu lịch sử đồng bộ ở Header, Bước 1, Bước 2 & Bước 3
-  const renderSaveHistoryToggle = (compact = false) => (
-    <button
-      type="button"
-      onClick={handleToggleSaveHistory}
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border font-bold transition cursor-pointer shrink-0 ${
-        compact ? 'text-[11px]' : 'text-xs'
-      } ${
-        saveHistoryEnabled
-          ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-400 shadow-sm'
-          : isDark
-          ? 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
-          : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
-      }`}
-      title={
-        saveHistoryEnabled
-          ? 'Đang BẬT lưu lịch sử — đợt hiện tại sẽ được lưu khi bạn bấm "Đợt mới". Nhấn để tắt.'
-          : 'Đang TẮT lưu lịch sử — đợt hiện tại sẽ KHÔNG lưu khi bấm "Đợt mới". Nhấn để bật.'
-      }
-    >
-      <span
-        className={`w-2 h-2 rounded-full shrink-0 ${
-          saveHistoryEnabled ? 'bg-emerald-200 animate-pulse' : 'bg-slate-400'
-        }`}
-      />
-      <span>Lưu lịch sử: {saveHistoryEnabled ? 'BẬT' : 'TẮT'}</span>
-    </button>
+  const activeImageIdx = activeImages.findIndex((im) => im.id === activeImage?.id);
+  const activeSimplifiedWarnings = useMemo(
+    () => detectSimplifiedChars(activeImage?.rawText || ''),
+    [activeImage?.rawText]
   );
+
+  if (!dbReady || !activeBatch) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-200 flex items-center justify-center gap-2 text-sm">
+        <Loader2 className="w-5 h-5 animate-spin text-indigo-400" />
+        Đang khởi tạo {APP_NAME}...
+      </div>
+    );
+  }
 
   return (
     <div
       className={`min-h-screen transition-colors ${
-        isDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-100 text-slate-900'
+        isDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'
       }`}
     >
-      {/* CSS in ấn & hỗ trợ ruby */}
       <style>{`
         @media print {
           .no-print { display: none !important; }
-          .print-only-block { display: block !important; }
-          .sticky-toolbar-freeze { position: static !important; box-shadow: none !important; }
           body { background: #fff !important; color: #000 !important; }
         }
-        .no-scrollbar::-webkit-scrollbar { display: none; }
-        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        ruby { ruby-position: over; }
       `}</style>
 
-      {/* HEADER */}
+      {/* [Bản vá QA #2] HEADER CỐ ĐỊNH — dùng bg-slate-950/95 & bg-white/95 chuẩn Tailwind v3 */}
       <header
         ref={headerRef}
-        className={`sticky top-0 z-30 border-b transition-shadow no-print ${
-          isScrolled ? 'shadow-lg' : ''
-        } ${
+        className={`sticky top-0 z-30 border-b backdrop-blur-md no-print ${
           isDark
-            ? 'bg-slate-950 border-slate-800'
-            : 'bg-white border-slate-200 shadow-sm'
+            ? 'bg-slate-950/95 border-slate-800'
+            : 'bg-white/95 border-slate-200 shadow-sm'
         }`}
       >
         <div className="max-w-7xl mx-auto px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white font-bold text-lg shadow-lg shadow-indigo-500/25">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white font-serif font-extrabold text-lg shadow shrink-0">
               繁
             </div>
-            <div>
-              <h1 className="font-extrabold text-sm sm:text-base leading-tight tracking-tight">
-                {APP_NAME}
-              </h1>
-              <div className="text-[11px] opacity-65 flex items-center gap-1.5">
-                <span>Dịch nhanh • Chuẩn xác</span>
-                <span>•</span>
-                <span className="font-mono">{settings.model}</span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <h1 className="font-extrabold text-sm sm:text-base tracking-tight truncate">
+                  {APP_NAME}
+                </h1>
+                <span className="hidden md:inline-block px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-400 text-[10px] font-mono">
+                  {settings.model}
+                </span>
+              </div>
+              <div className="flex items-center gap-1 text-[11px] opacity-75">
+                {editingBatchTitle ? (
+                  <div className="flex items-center gap-1">
+                    <input
+                      autoFocus
+                      value={batchTitleDraft}
+                      onChange={(e) => setBatchTitleDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          updateBatchById(activeBatch.id, {
+                            title: batchTitleDraft.trim() || activeBatch.title,
+                          });
+                          setEditingBatchTitle(false);
+                        } else if (e.key === 'Escape') setEditingBatchTitle(false);
+                      }}
+                      className={`px-1.5 py-0.5 rounded border text-xs w-32 ${
+                        isDark ? 'bg-slate-900 border-indigo-400' : 'bg-white border-indigo-500'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        updateBatchById(activeBatch.id, {
+                          title: batchTitleDraft.trim() || activeBatch.title,
+                        });
+                        setEditingBatchTitle(false);
+                      }}
+                      className="p-0.5 text-emerald-400 cursor-pointer"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBatchTitleDraft(activeBatch.title);
+                      setEditingBatchTitle(true);
+                    }}
+                    className="inline-flex items-center gap-1 hover:text-indigo-400 cursor-pointer font-semibold truncate max-w-[140px]"
+                    title="Nhấn để đổi tên đợt"
+                  >
+                    {activeBatch.title}
+                    <Edit3 className="w-2.5 h-2.5 shrink-0 opacity-60" />
+                  </button>
+                )}
+                <span>• {activeImages.length} ảnh</span>
               </div>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {renderSaveHistoryToggle(false)}
+            {isViewingSavedBatch ? (
+              <span
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold border ${
+                  isDark
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                    : 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                }`}
+              >
+                <Database className="w-3.5 h-3.5" />
+                Đã lưu
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={handleToggleSaveHistory}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition ${
+                  saveHistoryEnabled
+                    ? isDark
+                      ? 'bg-emerald-600/25 border-emerald-400/60 text-emerald-200 hover:bg-emerald-600/35'
+                      : 'bg-emerald-100 border-emerald-400 text-emerald-900 hover:bg-emerald-200'
+                    : isDark
+                    ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+                    : 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                {saveHistoryEnabled ? (
+                  <>
+                    <Save className="w-3.5 h-3.5 text-emerald-400" />
+                    <span className="hidden sm:inline">Sẽ lưu</span>
+                  </>
+                ) : (
+                  <>
+                    <Save className="w-3.5 h-3.5 opacity-60" />
+                    <span className="hidden sm:inline">Không lưu</span>
+                  </>
+                )}
+              </button>
+            )}
 
             <div
-              className={`hidden sm:inline-flex items-center rounded-xl border p-0.5 text-xs font-bold ${
-                isDark ? 'bg-slate-900 border-slate-700' : 'bg-slate-100 border-slate-300'
+              className={`inline-flex items-center gap-1 rounded-xl border px-1.5 py-1 text-xs ${
+                isDark
+                  ? 'bg-slate-900 border-slate-700 text-slate-200'
+                  : 'bg-white border-slate-300 text-slate-700'
               }`}
+              title="Chỉnh cỡ chữ"
             >
               <button
                 type="button"
                 onClick={() =>
-                  setSettings((s) => ({ ...s, fontSize: clamp(s.fontSize - 2, 14, 32) }))
+                  updateSettingsWithAnchor((s) => ({
+                    fontSize: clamp((s.fontSize || 26) - 2, 14, 34),
+                  }))
                 }
-                className="px-2 py-1 hover:bg-indigo-500/20 rounded-lg cursor-pointer"
+                className="font-bold px-1 py-0.5 hover:text-indigo-400 cursor-pointer"
                 title="Giảm cỡ chữ"
               >
                 A-
               </button>
-              <span className="px-1.5 font-mono opacity-75">{settings.fontSize}</span>
+              <span className="font-mono text-[11px] font-bold w-6 text-center select-none">
+                {settings.fontSize}
+              </span>
               <button
                 type="button"
                 onClick={() =>
-                  setSettings((s) => ({ ...s, fontSize: clamp(s.fontSize + 2, 14, 32) }))
+                  updateSettingsWithAnchor((s) => ({
+                    fontSize: clamp((s.fontSize || 26) + 2, 14, 34),
+                  }))
                 }
-                className="px-2 py-1 hover:bg-indigo-500/20 rounded-lg cursor-pointer"
+                className="font-bold px-1 py-0.5 hover:text-indigo-400 cursor-pointer"
                 title="Tăng cỡ chữ"
               >
                 A+
@@ -5968,134 +7788,199 @@ function DichPhonTheApp() {
             <button
               type="button"
               onClick={handleNewBatch}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer ${
-                isDark
-                  ? 'bg-slate-900 border-slate-700 hover:bg-slate-800'
-                  : 'bg-white border-slate-300 hover:bg-slate-50'
-              }`}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5" /> Đợt mới
+              <Plus className="w-3.5 h-3.5" />
+              <span>Đợt mới</span>
             </button>
 
             <button
               type="button"
               onClick={() => setHistoryOpen(true)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer ${
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
                 isDark
                   ? 'bg-slate-900 border-slate-700 hover:bg-slate-800'
-                  : 'bg-white border-slate-300 hover:bg-slate-50'
+                  : 'bg-white border-slate-300 hover:bg-slate-100'
               }`}
             >
-              <History className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Lịch sử</span>
-              <span className="px-1.5 py-0.2 rounded-full bg-indigo-500/20 text-indigo-400 text-[10px] font-bold">
-                {savedBatchIds.size}
+              <History className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Lịch sử</span>
+              <span className="font-mono text-[10px] opacity-75">({savedBatchIds.size})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
+                !settings.apiKey?.trim()
+                  ? 'bg-amber-500 text-slate-950 border-amber-300 font-bold'
+                  : isDark
+                  ? 'bg-slate-900 border-slate-700 hover:bg-slate-800'
+                  : 'bg-white border-slate-300 hover:bg-slate-100'
+              }`}
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">
+                {settings.apiKey?.trim() ? 'Cài đặt AI' : 'Nhập API Key'}
               </span>
             </button>
 
             <button
               type="button"
               onClick={() =>
-                setSettings((s) => ({ ...s, theme: s.theme === 'dark' ? 'light' : 'dark' }))
+                setSettings((s) => ({ ...s, theme: s.theme === 'light' ? 'dark' : 'light' }))
               }
               className={`p-1.5 rounded-xl border cursor-pointer ${
                 isDark
-                  ? 'bg-slate-900 border-slate-700 hover:bg-slate-800'
-                  : 'bg-white border-slate-300 hover:bg-slate-50'
+                  ? 'bg-slate-900 border-slate-700 hover:bg-slate-800 text-amber-300'
+                  : 'bg-white border-slate-300 hover:bg-slate-100 text-slate-700'
               }`}
               title={isDark ? 'Chuyển giao diện Sáng' : 'Chuyển giao diện Tối'}
             >
-              {isDark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer"
-            >
-              <Settings className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Cài đặt AI</span>
+              {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
           </div>
         </div>
 
         {/* Thanh 3 bước */}
-        <div className="max-w-7xl mx-auto px-3 sm:px-5 pb-2.5 flex flex-wrap items-center gap-2">
+        <div className="max-w-7xl mx-auto px-3 sm:px-5 pb-2 flex items-center gap-1.5 overflow-x-auto">
           {[
-            { id: 1, label: `1. Tải ảnh (${images.length}/${MAX_IMAGES_PER_BATCH})` },
-            { id: 2, label: `2. Rà soát chữ gốc` },
-            { id: 3, label: `3. Kết quả dịch & tra từ (${doneCount}/${images.length})` },
-          ].map((st) => (
-            <button
-              key={st.id}
-              type="button"
-              onClick={() => setStep(st.id)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                step === st.id
-                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/20'
-                  : isDark
-                  ? 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200'
-              }`}
-            >
-              {st.label}
-            </button>
-          ))}
+            { num: 1, label: '1. Nạp ảnh', icon: ImageIcon },
+            { num: 2, label: '2. Duyệt chữ gốc (OCR)', icon: FileText },
+            { num: 3, label: '3. Dịch & Tra từ', icon: BookOpen },
+          ].map((item) => {
+            const Icon = item.icon;
+            const active = step === item.num;
+            return (
+              <button
+                key={item.num}
+                type="button"
+                onClick={() => setStep(item.num)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer transition ${
+                  active
+                    ? 'bg-indigo-600 text-white shadow'
+                    : isDark
+                    ? 'bg-slate-900 text-slate-400 hover:text-slate-200 hover:bg-slate-800'
+                    : 'bg-slate-100 text-slate-600 hover:text-slate-900 hover:bg-slate-200'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                {item.label}
+              </button>
+            );
+          })}
         </div>
       </header>
 
       {/* NỘI DUNG CHÍNH */}
       <main className="max-w-7xl mx-auto px-3 sm:px-5 py-5 space-y-5">
-        {/* ================= BƯỚC 1: TẢI ẢNH ================= */}
+        {/* ==================== BƯỚC 1: NẠP ẢNH ==================== */}
         {step === 1 && (
-          <div className="space-y-4">
+          <div className="space-y-5">
+            {!settings.apiKey?.trim() && (
+              <div
+                className={`rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3 ${
+                  isDark
+                    ? 'bg-amber-500/10 border-amber-500/40 text-amber-200'
+                    : 'bg-amber-50 border-amber-300 text-amber-900'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 text-sm">
+                  <Key className="w-5 h-5 text-amber-400 shrink-0" />
+                  <span>
+                    Bạn chưa nhập API Key. Hãy mở <strong>Cài đặt AI</strong> để dán Gemini API Key.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer"
+                >
+                  Mở Cài đặt AI
+                </button>
+              </div>
+            )}
+
             <div
-              onDragOver={(e) => e.preventDefault()}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDraggingUpload(true);
+              }}
+              onDragLeave={() => setIsDraggingUpload(false)}
               onDrop={(e) => {
                 e.preventDefault();
-                handleAddFiles(e.dataTransfer.files);
+                setIsDraggingUpload(false);
+                handleAddFiles(e.dataTransfer?.files);
               }}
-              className={`rounded-2xl border-2 border-dashed p-6 sm:p-10 text-center space-y-4 transition ${
-                isDark
-                  ? 'bg-slate-900/60 border-slate-700 hover:border-indigo-500'
-                  : 'bg-white border-slate-300 hover:border-indigo-500'
+              className={`rounded-3xl border-2 border-dashed p-6 sm:p-10 text-center space-y-4 transition ${
+                isDraggingUpload
+                  ? 'border-indigo-400 bg-indigo-500/15 scale-[1.01]'
+                  : isDark
+                  ? 'border-slate-700 bg-slate-900/60'
+                  : 'border-slate-300 bg-white'
               }`}
             >
-              <div className="w-12 h-12 mx-auto rounded-2xl bg-indigo-500/15 text-indigo-400 flex items-center justify-center">
-                <Upload className="w-6 h-6" />
+              <div className="w-14 h-14 mx-auto rounded-2xl bg-indigo-500/15 text-indigo-400 flex items-center justify-center">
+                <Upload className="w-7 h-7" />
               </div>
               <div className="space-y-1">
-                <h2 className="text-lg font-extrabold">Tải ảnh Tiếng Trung Phồn thể (繁體中文)</h2>
-                <p className="text-sm opacity-70 max-w-xl mx-auto">
-                  Hỗ trợ tối đa {MAX_IMAGES_PER_BATCH} ảnh/đợt (PNG, JPG, WEBP, HEIC). Tự động giữ bố cục 2/3 cột, dịch so le từng câu, Pinyin dễ copy và liên kết từ ly hợp.
+                <h2 className="text-lg sm:text-xl font-extrabold">
+                  Kéo thả ảnh tiếng Trung Phồn thể vào đây
+                </h2>
+                <p className="text-xs sm:text-sm opacity-70">
+                  Hỗ trợ tối đa {MAX_IMAGES_PER_BATCH} ảnh/đợt • Dán nhanh bằng{' '}
+                  <kbd className="px-1.5 py-0.5 rounded bg-slate-700/40 font-mono text-[11px]">Ctrl + V</kbd>
                 </p>
               </div>
-              <div className="flex flex-wrap items-center justify-center gap-2.5">
+              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold cursor-pointer shadow-lg shadow-indigo-500/20"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold cursor-pointer shadow"
                 >
-                  <Upload className="w-4 h-4" /> Chọn ảnh từ máy
+                  <Upload className="w-4 h-4" />
+                  Chọn ảnh từ máy
                 </button>
                 <button
                   type="button"
                   onClick={() => cameraInputRef.current?.click()}
-                  className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-semibold cursor-pointer ${
+                  className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold border cursor-pointer ${
                     isDark
                       ? 'bg-slate-800 border-slate-700 hover:bg-slate-700'
-                      : 'bg-slate-50 border-slate-300 hover:bg-slate-100'
+                      : 'bg-slate-100 border-slate-300 hover:bg-slate-200'
                   }`}
                 >
-                  <Camera className="w-4 h-4" /> Chụp từ Camera
+                  <Camera className="w-4 h-4" />
+                  Chụp ảnh
                 </button>
-                <span
-                  className={`inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl border text-xs font-semibold opacity-80 ${
-                    isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-100 border-slate-200'
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const items = await navigator.clipboard.read();
+                      const files = [];
+                      for (const it of items) {
+                        const imgType = it.types.find((t) => t.startsWith('image/'));
+                        if (imgType) {
+                          const blob = await it.getType(imgType);
+                          files.push(new File([blob], `clipboard_${Date.now()}.png`, { type: imgType }));
+                        }
+                      }
+                      if (files.length > 0) handleAddFiles(files);
+                      else showToast('Khay nhớ tạm chưa có ảnh.', 'warning');
+                    } catch {
+                      showToast('Hãy nhấn Ctrl+V trực tiếp để dán ảnh.', 'warning');
+                    }
+                  }}
+                  className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold border cursor-pointer ${
+                    isDark
+                      ? 'bg-slate-800 border-slate-700 hover:bg-slate-700'
+                      : 'bg-slate-100 border-slate-300 hover:bg-slate-200'
                   }`}
                 >
-                  <Clipboard className="w-3.5 h-3.5" /> Hoặc dán bằng <kbd className="font-mono">Ctrl+V</kbd>
-                </span>
+                  <Clipboard className="w-4 h-4" />
+                  Dán ảnh
+                </button>
               </div>
               <input
                 ref={fileInputRef}
@@ -6121,525 +8006,377 @@ function DichPhonTheApp() {
               />
             </div>
 
-            {/* Lưới xem trước ảnh (ẨN TÊN TỆP ẢNH ở giao diện ngoài) */}
-            {images.length > 0 && (
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
-                {images.map((im, idx) => (
-                  <div
-                    key={im.id}
-                    className={`group rounded-2xl border overflow-hidden flex flex-col ${
-                      isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-                    }`}
-                  >
+            {activeImages.length > 0 && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="text-sm font-bold">
+                    Đã nạp <span className="text-indigo-400">{activeImages.length}</span>/{MAX_IMAGES_PER_BATCH} ảnh
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setPreviewImage(im)}
-                      className="relative aspect-[4/3] bg-black/30 overflow-hidden cursor-zoom-in"
-                      title="Nhấn để phóng to xem ảnh gốc"
+                      disabled={isBusyAny}
+                      onClick={() => handleRunOcrAll(null, false)}
+                      className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-bold border cursor-pointer disabled:opacity-60 ${
+                        isDark
+                          ? 'bg-slate-900 border-slate-700 hover:bg-slate-800'
+                          : 'bg-white border-slate-300 hover:bg-slate-100'
+                      }`}
                     >
-                      <img
-                        src={im.dataUrl}
-                        alt={`Ảnh ${idx + 1}`}
-                        className="w-full h-full object-cover"
-                      />
-                      <span className="absolute top-2 left-2 px-2 py-0.5 rounded-lg bg-slate-950/80 text-white text-[11px] font-bold">
-                        Ảnh {idx + 1}
-                      </span>
+                      <FileText className="w-4 h-4" />
+                      Chỉ quét OCR (Duyệt trước)
                     </button>
-                    <div className="p-2 flex items-center justify-between gap-1">
-                      <button
-                        type="button"
-                        onClick={() => setEditingImage({ image: im, allowRescan: false })}
-                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
-                          isDark
-                            ? 'bg-slate-800 hover:bg-slate-700'
-                            : 'bg-slate-100 hover:bg-slate-200'
-                        }`}
-                      >
-                        <Crop className="w-3 h-3" /> Cắt / Chỉnh
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setConfirmState({
-                            open: true,
-                            title: `Xóa Ảnh ${idx + 1}?`,
-                            message: `Bạn có chắc muốn xóa Ảnh ${idx + 1} khỏi đợt này?`,
-                            confirmText: 'Xóa',
-                            onConfirm: () => {
-                              updateActiveBatch((b) => ({
-                                ...b,
-                                images: (b.images || []).filter((x) => x.id !== im.id),
-                              }));
-                              setConfirmState({ open: false });
-                            },
-                          })
-                        }
-                        className="p-1 rounded-lg text-rose-400 hover:bg-rose-500/15 cursor-pointer"
-                        title={`Xóa Ảnh ${idx + 1}`}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      disabled={isBusyAny}
+                      onClick={() => handleRunTranslateAll(null, false)}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white text-sm font-bold shadow-lg cursor-pointer disabled:opacity-60"
+                    >
+                      {isBusyTranslate ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-4 h-4" />
+                      )}
+                      Quét &amp; Dịch ngay ({activeImages.length} ảnh)
+                    </button>
                   </div>
-                ))}
-              </div>
-            )}
+                </div>
 
-            {/* Thanh chế độ duy nhất & nút thực thi */}
-            <div
-              className={`rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3 ${
-                isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-              }`}
-            >
-              <div className="flex flex-wrap items-center gap-2">
-                {renderSaveHistoryToggle(false)}
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {draftBatch ? (
-                    <span className="text-[11px] opacity-75">
-                      •{' '}
-                      {saveHistoryEnabled
-                        ? 'Sẽ lưu khi bấm "Đợt mới"'
-                        : 'Sẽ không lưu khi bấm "Đợt mới"'}
-                    </span>
-                  ) : isActiveBatchSaved ? (
-                    <span className="text-[11px] text-indigo-400 font-medium">
-                      • Đang xem đợt đã lưu
-                    </span>
-                  ) : null}
-                  <span className="text-[11px] opacity-65">
-                    • Chế độ: <strong>Dịch nhanh • Chuẩn &amp; Chính xác</strong> ({settings.concurrency} ảnh/lượt)
-                  </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+                  {activeImages.map((im, idx) => (
+                    <div
+                      key={im.id}
+                      className={`rounded-2xl border overflow-hidden flex flex-col ${
+                        isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200 shadow-sm'
+                      }`}
+                    >
+                      <div
+                        className="relative aspect-[4/3] bg-black/40 cursor-zoom-in overflow-hidden group"
+                        onClick={() => setLightboxImage(im)}
+                      >
+                        <img
+                          src={im.dataUrl}
+                          alt={im.name}
+                          className="w-full h-full object-contain group-hover:scale-[1.02] transition"
+                        />
+                        <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/70 text-white text-[11px] font-bold">
+                          Ảnh {idx + 1}
+                        </span>
+                        {im.status === 'done' && (
+                          <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold inline-flex items-center gap-1">
+                            <CheckCircle2 className="w-3 h-3" /> Đã dịch
+                          </span>
+                        )}
+                        <div className="absolute bottom-2 right-2 opacity-0 group-hover:opacity-100 transition bg-black/75 text-white p-1.5 rounded-lg">
+                          <Maximize2 className="w-3.5 h-3.5" />
+                        </div>
+                      </div>
+                      <div className="p-2.5 flex items-center justify-between gap-1.5">
+                        <span className="text-xs font-medium truncate flex-1" title={im.name}>
+                          {im.name}
+                        </span>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleMoveImage(idx, -1)}
+                            disabled={idx === 0}
+                            className="p-1 rounded hover:bg-slate-500/20 disabled:opacity-30 cursor-pointer"
+                          >
+                            <ArrowLeft className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleMoveImage(idx, 1)}
+                            disabled={idx === activeImages.length - 1}
+                            className="p-1 rounded hover:bg-slate-500/20 disabled:opacity-30 cursor-pointer"
+                          >
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditorTarget(im)}
+                            className="p-1 rounded hover:bg-indigo-500/20 text-indigo-400 cursor-pointer"
+                            title="Cắt / Chỉnh sửa ảnh"
+                          >
+                            <Crop className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteImage(im.id)}
+                            className="p-1 rounded hover:bg-rose-500/20 text-rose-400 cursor-pointer"
+                            title="Xóa ảnh"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
+            )}
+          </div>
+        )}
 
+        {/* ==================== BƯỚC 2: DUYỆT & CHỈNH SỬA CHỮ GỐC ==================== */}
+        {step === 2 && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-sm font-bold">
+                Duyệt &amp; sửa văn bản Phồn thể trích xuất trước khi dịch chi tiết
+              </div>
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  disabled={images.length === 0 || busyAction}
-                  onClick={() => handleRunExtractOnly()}
-                  className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-semibold cursor-pointer disabled:opacity-50 ${
+                  disabled={isBusyAny}
+                  onClick={() => handleRunOcrAll(null, true)}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border cursor-pointer disabled:opacity-60 ${
                     isDark
-                      ? 'bg-slate-800 border-slate-700 hover:bg-slate-700'
-                      : 'bg-slate-100 border-slate-300 hover:bg-slate-200'
+                      ? 'bg-slate-900 border-slate-700 hover:bg-slate-800'
+                      : 'bg-white border-slate-300 hover:bg-slate-100'
                   }`}
                 >
-                  <FileText className="w-4 h-4" /> Chỉ trích xuất (Bước 2)
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Quét lại OCR tất cả
                 </button>
                 <button
                   type="button"
-                  disabled={images.length === 0 || busyAction}
-                  onClick={() => handleRunTranslateAll()}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white text-sm font-bold shadow-lg shadow-indigo-500/25 cursor-pointer disabled:opacity-50"
+                  disabled={isBusyAny || activeImages.length === 0}
+                  onClick={() => handleRunTranslateAll(null, true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
                 >
-                  {busyAction ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Sparkles className="w-4 h-4" />
-                  )}
-                  Dịch ngay tất cả ({images.length} ảnh)
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Dịch tất cả sang Bước 3
                 </button>
               </div>
             </div>
-          </div>
-        )}
 
-        {/* ================= BƯỚC 2: RÀ SOÁT CHỮ GỐC ================= */}
-        {step === 2 && (
-          <div className="space-y-4">
-            {images.length === 0 ? (
+            {activeImages.length === 0 ? (
               <div
-                className={`rounded-2xl border p-12 text-center opacity-70 ${
-                  isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+                className={`rounded-2xl border border-dashed p-10 text-center text-sm opacity-75 ${
+                  isDark ? 'border-slate-700' : 'border-slate-300'
                 }`}
               >
-                Chưa có ảnh nào. Hãy quay lại Bước 1 để tải ảnh.
+                Chưa có ảnh nào. Hãy quay lại Bước 1 để nạp ảnh.
               </div>
             ) : (
-              <>
-                {/* Thanh tab 1 hàng ngang */}
-                <div
-                  className={`rounded-2xl border p-2 flex items-center gap-1.5 no-print ${
-                    isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => scrollTabs(step2TabsRef, -220)}
-                    className={`p-1.5 rounded-lg cursor-pointer shrink-0 ${
-                      isDark ? 'bg-slate-800 hover:bg-slate-700' : 'bg-slate-100 hover:bg-slate-200'
-                    }`}
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
+              activeImages.map((im, idx) => {
+                const simp = detectSimplifiedChars(im.rawText || '');
+                return (
                   <div
-                    ref={step2TabsRef}
-                    className="flex-1 flex items-center gap-1.5 overflow-x-auto no-scrollbar whitespace-nowrap"
-                  >
-                    {images.map((im, idx) => (
-                      <button
-                        key={im.id}
-                        type="button"
-                        onClick={() => setSelectedImageIdx(idx)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 cursor-pointer transition inline-flex items-center gap-1.5 ${
-                          safeIdx === idx
-                            ? 'bg-indigo-600 text-white'
-                            : isDark
-                            ? 'bg-slate-800 hover:bg-slate-700'
-                            : 'bg-slate-100 hover:bg-slate-200'
-                        }`}
-                      >
-                        <span
-                          className={`w-2 h-2 rounded-full ${
-                            im.status === 'processing'
-                              ? 'bg-sky-400 animate-pulse'
-                              : im.status === 'error'
-                              ? 'bg-rose-400'
-                              : im.rawText
-                              ? 'bg-emerald-400'
-                              : 'bg-slate-400'
-                          }`}
-                        />
-                        Ảnh {idx + 1}
-                      </button>
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => scrollTabs(step2TabsRef, 220)}
-                    className={`p-1.5 rounded-lg cursor-pointer shrink-0 ${
-                      isDark ? 'bg-slate-800 hover:bg-slate-700' : 'bg-slate-100 hover:bg-slate-200'
+                    key={im.id}
+                    className={`rounded-2xl border p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 ${
+                      isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200 shadow-sm'
                     }`}
                   >
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                  {renderSaveHistoryToggle(true)}
-                </div>
-
-                {(() => {
-                  const im = images[safeIdx];
-                  if (!im) return null;
-                  const simp = detectSimplifiedChars(im.rawText);
-                  return (
-                    <div
-                      className={`rounded-2xl border p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 ${
-                        isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-                      }`}
-                    >
-                      <div className="lg:col-span-5 space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-bold">Ảnh {safeIdx + 1}</span>
-                          <div className="flex gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setPreviewImage(im)}
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
-                                isDark
-                                  ? 'bg-slate-800 hover:bg-slate-700'
-                                  : 'bg-slate-100 hover:bg-slate-200'
-                              }`}
-                            >
-                              <Maximize2 className="w-3.5 h-3.5" /> Phóng to
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditingImage({ image: im, allowRescan: true })}
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
-                                isDark
-                                  ? 'bg-slate-800 hover:bg-slate-700'
-                                  : 'bg-slate-100 hover:bg-slate-200'
-                              }`}
-                            >
-                              <Crop className="w-3.5 h-3.5" /> Cắt / Chỉnh
-                            </button>
-                          </div>
+                    <div className="lg:col-span-4 space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                        <span>Ảnh {idx + 1}: {im.name}</span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setEditorTarget(im)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-500/15 text-indigo-400 hover:bg-indigo-500/25 cursor-pointer"
+                          >
+                            <Crop className="w-3 h-3" /> Cắt
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setLightboxImage(im)}
+                            className="p-1 rounded-lg hover:bg-slate-500/20 cursor-pointer"
+                            title="Phóng to ảnh"
+                          >
+                            <Maximize2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setPreviewImage(im)}
-                          className="w-full rounded-xl overflow-hidden bg-black/30 border border-slate-700/40 cursor-zoom-in"
-                        >
-                          <img
-                            src={im.dataUrl}
-                            alt={`Ảnh ${safeIdx + 1}`}
-                            className="w-full max-h-[65vh] object-contain"
-                          />
-                        </button>
                       </div>
-
-                      <div className="lg:col-span-7 flex flex-col space-y-2.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-sm font-bold">Văn bản Phồn thể (có thể chỉnh sửa)</span>
-                          <div className="flex flex-wrap gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updateImageInBatch(activeBatch.id, im.id, {
-                                  rawText: formatQuizLines(im.rawText),
-                                })
-                              }
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
-                                isDark
-                                  ? 'bg-slate-800 hover:bg-slate-700'
-                                  : 'bg-slate-100 hover:bg-slate-200'
-                              }`}
-                            >
-                              <AlignLeft className="w-3.5 h-3.5" /> Tách dòng câu / đáp án
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleCopyText(im.rawText, 'Đã sao chép văn bản gốc.')}
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
-                                isDark
-                                  ? 'bg-slate-800 hover:bg-slate-700'
-                                  : 'bg-slate-100 hover:bg-slate-200'
-                              }`}
-                            >
-                              <Copy className="w-3.5 h-3.5" /> Copy
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busyAction}
-                              onClick={() => handleRunExtractOnly(im.id)}
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
-                                isDark
-                                  ? 'bg-slate-800 hover:bg-slate-700'
-                                  : 'bg-slate-100 hover:bg-slate-200'
-                              }`}
-                            >
-                              <RefreshCw className="w-3.5 h-3.5" /> Quét lại OCR
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busyAction}
-                              onClick={() => handleRunTranslateAll(im.id, Boolean(im.rawText?.trim()))}
-                              className="inline-flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer"
-                            >
-                              <Sparkles className="w-3.5 h-3.5" /> Dịch ảnh này
-                            </button>
-                          </div>
-                        </div>
-
-                        {simp.length > 0 && (
-                          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300 flex flex-wrap items-center gap-1.5">
-                            <AlertTriangle className="w-4 h-4 shrink-0" />
-                            <span>Phát hiện có thể lẫn chữ Giản thể:</span>
-                            {simp.slice(0, 10).map((pair) => (
-                              <span key={pair.simplified} className="font-mono font-bold">
-                                {pair.simplified}→{pair.traditional}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-
-                        <textarea
-                          value={im.rawText || ''}
-                          onChange={(e) =>
-                            updateImageInBatch(activeBatch.id, im.id, {
-                              rawText: e.target.value,
-                            })
-                          }
-                          placeholder="Nhấn 'Quét lại OCR' hoặc dán văn bản Tiếng Trung Phồn thể vào đây để rà soát trước khi dịch..."
-                          className={`flex-1 min-h-[320px] lg:min-h-[420px] w-full rounded-xl border p-3.5 leading-relaxed outline-none resize-y ${
-                            isDark
-                              ? 'bg-slate-950 border-slate-700 focus:border-indigo-500 text-slate-100'
-                              : 'bg-slate-50 border-slate-300 focus:border-indigo-500 text-slate-900'
-                          }`}
-                          style={{
-                            fontSize: `${Math.max(15, Math.min(24, settings.fontSize))}px`,
-                            fontFamily: '"Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif',
-                          }}
-                        />
-
-                        {im.status === 'processing' && (
-                          <div className="text-xs text-sky-400 font-semibold inline-flex items-center gap-1.5">
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            {im.statusNote || 'Đang trích xuất OCR...'}
-                          </div>
-                        )}
-                        {im.status === 'error' && im.errorMsg && (
-                          <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300 flex items-center gap-2">
-                            <AlertTriangle className="w-4 h-4 shrink-0" />
-                            <span>{im.errorMsg}</span>
-                          </div>
-                        )}
+                      <div
+                        className="rounded-xl overflow-hidden bg-black/40 cursor-zoom-in max-h-[340px] flex items-center justify-center"
+                        onClick={() => setLightboxImage(im)}
+                      >
+                        <img src={im.dataUrl} alt={im.name} className="max-h-[340px] w-full object-contain" />
                       </div>
                     </div>
-                  );
-                })()}
-              </>
+
+                    <div className="lg:col-span-8 flex flex-col gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-bold opacity-80">
+                          Văn bản Phồn thể (có thể chỉnh sửa trực tiếp):
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {im.isRefreshing && (
+                            <span className="inline-flex items-center gap-1 text-indigo-400">
+                              <Loader2 className="w-3 h-3 animate-spin" /> {im.statusNote || 'Đang xử lý...'}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            disabled={im.isRefreshing}
+                            onClick={() => handleRunOcrAll(im.id, true)}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
+                              isDark ? 'bg-slate-800 hover:bg-slate-700' : 'bg-slate-100 hover:bg-slate-200'
+                            }`}
+                          >
+                            <RefreshCw className="w-3 h-3" /> Quét OCR lại
+                          </button>
+                          <button
+                            type="button"
+                            disabled={im.isRefreshing}
+                            onClick={() => {
+                              setActiveImageId(im.id);
+                              setStep(3);
+                              handleRunTranslateAll(im.id, Boolean(im.rawText?.trim()), {
+                                forceRefresh: false,
+                              });
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold cursor-pointer"
+                          >
+                            <Languages className="w-3 h-3" /> Dịch ảnh này
+                          </button>
+                        </div>
+                      </div>
+
+                      <textarea
+                        value={im.rawText || ''}
+                        onChange={(e) => updateImageInBatch(activeBatch.id, im.id, { rawText: e.target.value })}
+                        rows={10}
+                        placeholder="Nội dung Phồn thể sẽ hiện ở đây sau khi quét OCR..."
+                        className={`w-full flex-1 rounded-xl border p-3 font-serif text-base leading-relaxed outline-none resize-y ${
+                          isDark
+                            ? 'bg-slate-950 border-slate-700 focus:border-indigo-500'
+                            : 'bg-slate-50 border-slate-300 focus:border-indigo-500'
+                        }`}
+                      />
+
+                      {im.errorMsg && (
+                        <div className="text-xs text-rose-400 flex items-center gap-1.5">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                          {im.errorMsg}
+                        </div>
+                      )}
+
+                      {simp.length > 0 && (
+                        <div
+                          className={`rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                            isDark
+                              ? 'bg-amber-500/10 border-amber-500/35 text-amber-200'
+                              : 'bg-amber-50 border-amber-300 text-amber-900'
+                          }`}
+                        >
+                          <span>
+                            Phát hiện chữ Giản thể:{' '}
+                            {simp.slice(0, 8).map((p) => `${p.simplified}→${p.traditional}`).join(', ')}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              let fixed = im.rawText || '';
+                              simp.forEach((p) => {
+                                fixed = fixed.split(p.simplified).join(p.traditional);
+                              });
+                              updateImageInBatch(activeBatch.id, im.id, { rawText: fixed });
+                              showToast('Đã chuyển sang Phồn thể chuẩn.', 'success');
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold cursor-pointer"
+                          >
+                            Chuyển sang Phồn thể
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
             )}
           </div>
         )}
 
-        {/* ================= BƯỚC 3: KẾT QUẢ DỊCH & TRA TỪ ================= */}
+        {/* ==================== BƯỚC 3: DỊCH & TRA CỨU ==================== */}
         {step === 3 && (
           <div className="space-y-4">
-            {images.length === 0 ? (
+            {activeImages.length === 0 ? (
               <div
-                className={`rounded-2xl border p-12 text-center opacity-70 ${
-                  isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+                className={`rounded-2xl border border-dashed p-10 text-center text-sm opacity-75 ${
+                  isDark ? 'border-slate-700' : 'border-slate-300'
                 }`}
               >
-                Chưa có ảnh nào. Hãy quay lại Bước 1 để tải ảnh.
+                Chưa có ảnh nào. Hãy quay lại Bước 1 để nạp ảnh.
               </div>
             ) : (
               <>
-                {/* Thanh điều hướng ảnh 1 HÀNG NGANG + các nút công cụ (đóng băng khi cuộn) */}
                 <div
-                  ref={step3StickyRef}
-                  className={`no-print sticky-toolbar-freeze transition-shadow ${
-                    settings.stickyToolbar
-                      ? `sticky z-[25] -mx-3 px-3 sm:-mx-5 sm:px-5 pt-2 pb-2 -mt-2 ${
-                          isDark ? 'bg-slate-950' : 'bg-slate-100'
-                        } ${
-                          isScrolled
-                            ? isDark
-                              ? 'border-b border-slate-800/80 shadow-md'
-                              : 'border-b border-slate-200 shadow-md'
-                            : ''
-                        }`
-                      : ''
+                  ref={step3ToolbarRef}
+                  className={`${settings.stickyToolbar ? 'sticky z-20' : ''} rounded-2xl border p-2.5 sm:p-3 space-y-2 backdrop-blur-md no-print ${
+                    isDark
+                      ? 'bg-slate-900/95 border-slate-700/80 shadow-lg'
+                      : 'bg-white/95 border-slate-200 shadow-md'
                   }`}
                   style={settings.stickyToolbar ? { top: `${headerHeight}px` } : undefined}
                 >
-                  <div
-                    className={`rounded-2xl border p-2.5 flex flex-wrap items-center gap-2 ${
-                      isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-                    }`}
-                  >
-                    <div className="flex-1 min-w-[200px] flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1 overflow-x-auto pb-0.5 max-w-full">
                       <button
                         type="button"
-                        onClick={() => scrollTabs(step3TabsRef, -220)}
-                        className={`p-1.5 rounded-lg cursor-pointer shrink-0 ${
-                          isDark ? 'bg-slate-800 hover:bg-slate-700' : 'bg-slate-100 hover:bg-slate-200'
+                        disabled={activeImageIdx <= 0}
+                        onClick={() => {
+                          if (activeImageIdx > 0) {
+                            setActiveImageId(activeImages[activeImageIdx - 1].id);
+                            setVocabPopup(null);
+                          }
+                        }}
+                        className={`p-1.5 rounded-lg disabled:opacity-30 cursor-pointer shrink-0 ${
+                          isDark ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
                         }`}
                       >
                         <ChevronLeft className="w-4 h-4" />
                       </button>
-                      <div
-                        ref={step3TabsRef}
-                        className="flex-1 flex items-center gap-1.5 overflow-x-auto no-scrollbar whitespace-nowrap"
-                      >
-                        {images.map((im, idx) => {
-                          const missingPy =
-                            im.status === 'done' &&
-                            buildContextualPinyinData(im.rawText, im.translation).coverage.missing
-                              .length > 0;
-                          return (
-                            <button
-                              key={im.id}
-                              type="button"
-                              onClick={() => handleSelectStep3Image(idx, true)}
-                              className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 cursor-pointer transition inline-flex items-center gap-1.5 ${
-                                !showAllResults && safeIdx === idx
-                                  ? 'bg-indigo-600 text-white shadow'
-                                  : isDark
-                                  ? 'bg-slate-800 hover:bg-slate-700'
-                                  : 'bg-slate-100 hover:bg-slate-200'
-                              }`}
-                            >
-                              <span
-                                className={`w-2 h-2 rounded-full ${
-                                  im.status === 'processing'
-                                    ? 'bg-sky-400 animate-pulse'
-                                    : im.status === 'error'
-                                    ? 'bg-rose-400'
-                                    : missingPy
-                                    ? 'bg-amber-400'
-                                    : im.status === 'done'
-                                    ? 'bg-emerald-400'
-                                    : 'bg-slate-400'
-                                }`}
-                              />
-                              Ảnh {idx + 1}
-                            </button>
-                          );
-                        })}
-                      </div>
+                      {activeImages.map((im, idx) => {
+                        const isCur = im.id === activeImage?.id;
+                        return (
+                          <button
+                            key={im.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveImageId(im.id);
+                              setVocabPopup(null);
+                            }}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer shrink-0 transition ${
+                              isCur
+                                ? 'bg-indigo-600 text-white shadow'
+                                : isDark
+                                ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                            }`}
+                          >
+                            {im.isRefreshing ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : im.status === 'done' ? (
+                              <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+                            ) : im.status === 'error' ? (
+                              <AlertTriangle className="w-3 h-3 text-rose-400" />
+                            ) : null}
+                            Ảnh {idx + 1}
+                          </button>
+                        );
+                      })}
                       <button
                         type="button"
-                        onClick={() => scrollTabs(step3TabsRef, 220)}
-                        className={`p-1.5 rounded-lg cursor-pointer shrink-0 ${
-                          isDark ? 'bg-slate-800 hover:bg-slate-700' : 'bg-slate-100 hover:bg-slate-200'
+                        disabled={activeImageIdx >= activeImages.length - 1}
+                        onClick={() => {
+                          if (activeImageIdx < activeImages.length - 1) {
+                            setActiveImageId(activeImages[activeImageIdx + 1].id);
+                            setVocabPopup(null);
+                          }
+                        }}
+                        className={`p-1.5 rounded-lg disabled:opacity-30 cursor-pointer shrink-0 ${
+                          isDark ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
                         }`}
                       >
                         <ChevronRight className="w-4 h-4" />
                       </button>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSettings((s) => ({ ...s, stickyToolbar: !s.stickyToolbar }))
-                        }
-                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
-                          settings.stickyToolbar
-                            ? isDark
-                              ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 hover:bg-amber-500/30'
-                              : 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
-                            : isDark
-                            ? 'bg-slate-800 border-slate-700 hover:bg-slate-700 opacity-80'
-                            : 'bg-slate-100 border-slate-300 hover:bg-slate-200 opacity-80'
-                        }`}
-                        title={
-                          settings.stickyToolbar
-                            ? 'Đang đóng băng thanh điều hướng & công cụ Pinyin/Nghĩa khi cuộn. Nhấn để bỏ ghim.'
-                            : 'Nhấn để đóng băng thanh điều hướng & công cụ Pinyin/Nghĩa khi cuộn.'
-                        }
-                      >
-                        <Pin className="w-3.5 h-3.5" />
-                        {settings.stickyToolbar ? 'Đang ghim' : 'Ghim thanh'}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setShowAllResults((s) => !s)}
-                        className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
-                          showAllResults
-                            ? 'bg-indigo-600 text-white border-indigo-400'
-                            : isDark
-                            ? 'bg-slate-800 border-slate-700 hover:bg-slate-700'
-                            : 'bg-slate-100 border-slate-300 hover:bg-slate-200'
-                        }`}
-                      >
-                        Tất cả ({images.length})
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setShowOriginalInResults((s) => !s)}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
-                          showOriginalInResults
-                            ? 'bg-indigo-600 text-white border-indigo-400'
-                            : isDark
-                            ? 'bg-slate-800 border-slate-700 hover:bg-slate-700'
-                            : 'bg-slate-100 border-slate-300 hover:bg-slate-200'
-                        }`}
-                      >
-                        <ImageIcon className="w-3.5 h-3.5" />
-                        {showOriginalInResults ? 'Ẩn ảnh gốc' : 'Xem ảnh gốc'}
-                      </button>
-
-                      {missingPinyinImages.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            for (const mi of missingPinyinImages) {
-                              await handleFixPinyin(mi.id, activeBatch.id);
-                            }
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white cursor-pointer"
-                        >
-                          <Sparkles className="w-3.5 h-3.5" />
-                          Bổ sung Pinyin ({missingPinyinImages.length} ảnh)
-                        </button>
-                      )}
-
-                      {renderSaveHistoryToggle(true)}
-
+                    <div className="flex flex-wrap items-center gap-1">
                       <button
                         type="button"
                         onClick={() =>
@@ -6649,10 +8386,8 @@ function DichPhonTheApp() {
                             'text/markdown;charset=utf-8'
                           )
                         }
-                        className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
-                          isDark
-                            ? 'bg-slate-800 border-slate-700 hover:bg-slate-700'
-                            : 'bg-slate-100 border-slate-300 hover:bg-slate-200'
+                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                          isDark ? 'bg-slate-800 hover:bg-slate-700' : 'bg-slate-100 hover:bg-slate-200'
                         }`}
                       >
                         .MD
@@ -6666,353 +8401,381 @@ function DichPhonTheApp() {
                             'text/plain;charset=utf-8'
                           )
                         }
-                        className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
-                          isDark
-                            ? 'bg-slate-800 border-slate-700 hover:bg-slate-700'
-                            : 'bg-slate-100 border-slate-300 hover:bg-slate-200'
+                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                          isDark ? 'bg-slate-800 hover:bg-slate-700' : 'bg-slate-100 hover:bg-slate-200'
                         }`}
                       >
                         .TXT
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          const prevShowAll = showAllResults;
-                          setShowAllResults(true);
-                          setTimeout(() => {
-                            window.print();
-                            if (!prevShowAll) setShowAllResults(false);
-                          }, 150);
-                        }}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
-                          isDark
-                            ? 'bg-slate-800 border-slate-700 hover:bg-slate-700'
-                            : 'bg-slate-100 border-slate-300 hover:bg-slate-200'
+                        onClick={() => window.print()}
+                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                          isDark ? 'bg-slate-800 hover:bg-slate-700' : 'bg-slate-100 hover:bg-slate-200'
+                        }`}
+                        title="In / Lưu PDF"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-700/30 text-xs">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => updateSettingsWithAnchor((s) => ({ showPinyin: !s.showPinyin }))}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold cursor-pointer transition ${
+                          settings.showPinyin
+                            ? 'bg-indigo-600 text-white'
+                            : isDark
+                            ? 'bg-slate-800 text-slate-400 hover:bg-slate-700'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                         }`}
                       >
-                        <Printer className="w-3.5 h-3.5" /> In / PDF
+                        {settings.showPinyin ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                        Pinyin
+                      </button>
+
+                      {settings.showPinyin && (
+                        <div
+                          className={`inline-flex items-center rounded-lg p-0.5 ${
+                            isDark ? 'bg-slate-800' : 'bg-slate-200'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => updateSettingsWithAnchor({ pinyinDisplay: 'line' })}
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-bold cursor-pointer ${
+                              settings.pinyinDisplay !== 'ruby'
+                                ? 'bg-indigo-600 text-white'
+                                : 'opacity-70 hover:opacity-100'
+                            }`}
+                          >
+                            Dòng riêng
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateSettingsWithAnchor({ pinyinDisplay: 'ruby' })}
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-bold cursor-pointer ${
+                              settings.pinyinDisplay === 'ruby'
+                                ? 'bg-indigo-600 text-white'
+                                : 'opacity-70 hover:opacity-100'
+                            }`}
+                          >
+                            Trên chữ
+                          </button>
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => updateSettingsWithAnchor((s) => ({ showTranslation: !s.showTranslation }))}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold cursor-pointer transition ${
+                          settings.showTranslation
+                            ? 'bg-emerald-600 text-white'
+                            : isDark
+                            ? 'bg-slate-800 text-slate-400 hover:bg-slate-700'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        }`}
+                      >
+                        {settings.showTranslation ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                        Nghĩa Việt
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1">
+                      {[
+                        { id: 'auto', label: 'Tự động' },
+                        { id: '1col', label: '1 cột' },
+                        { id: '2col', label: '2 cột' },
+                        { id: '3col', label: '3 cột' },
+                        { id: 'raw', label: 'Văn bản' },
+                      ].map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => updateSettingsWithAnchor({ layoutMode: m.id })}
+                          className={`px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                            settings.layoutMode === m.id
+                              ? 'bg-indigo-600 text-white'
+                              : isDark
+                              ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                              : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+
+                      <button
+                        type="button"
+                        onClick={() => setSettings((s) => ({ ...s, stickyToolbar: !s.stickyToolbar }))}
+                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                          settings.stickyToolbar
+                            ? isDark
+                              ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                              : 'bg-amber-100 text-amber-800 border border-amber-300'
+                            : isDark
+                            ? 'bg-slate-800 text-slate-400'
+                            : 'bg-slate-100 text-slate-500'
+                        }`}
+                      >
+                        <Pin className="w-3 h-3" />
+                        {settings.stickyToolbar ? 'Đang ghim' : 'Ghim thanh'}
                       </button>
                     </div>
                   </div>
                 </div>
 
-                {/* Danh sách thẻ kết quả */}
-                <div className="space-y-6">
-                  {visibleResultImages.map(({ im, i }) => (
-                    <section key={im.id} className="space-y-3">
-                      {/* Thanh đầu mỗi ảnh — KHÔNG hiển thị tên tệp ảnh ở giao diện ngoài */}
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="px-3 py-1 rounded-xl bg-indigo-600 text-white text-xs font-bold">
-                            Ảnh {i + 1}/{images.length}
-                          </span>
-                          {im.durationMs > 0 && im.status === 'done' && (
-                            <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 text-[11px] font-mono font-bold">
-                              {(im.durationMs / 1000).toFixed(1)}s
-                            </span>
-                          )}
-                          {im.status === 'processing' && (
-                            <span className="inline-flex items-center gap-1.5 text-xs text-sky-400 font-semibold">
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              {im.statusNote || 'Đang xử lý...'}
-                            </span>
-                          )}
+                {activeImage && (
+                  <div className="space-y-4">
+                    <div
+                      className={`rounded-2xl border p-3.5 flex flex-wrap items-center justify-between gap-3 ${
+                        isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200 shadow-sm'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className="w-16 h-16 rounded-xl overflow-hidden bg-black/40 border border-slate-700/60 cursor-zoom-in shrink-0"
+                          onClick={() => setLightboxImage(activeImage)}
+                        >
+                          <img
+                            src={activeImage.dataUrl}
+                            alt={activeImage.name}
+                            className="w-full h-full object-contain"
+                          />
                         </div>
-                        <div className="flex flex-wrap items-center gap-1.5 no-print">
-                          <button
-                            type="button"
-                            onClick={() => setShowOriginalInResults((s) => !s)}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
-                              showOriginalInResults
-                                ? 'bg-indigo-600 text-white border-indigo-400'
-                                : isDark
-                                ? 'bg-slate-900 border-slate-700 hover:bg-slate-800'
-                                : 'bg-white border-slate-300 hover:bg-slate-50'
-                            }`}
-                          >
-                            <ImageIcon className="w-3.5 h-3.5" />{' '}
-                            {showOriginalInResults ? 'Ẩn ảnh gốc' : 'Xem ảnh gốc'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditingImage({ image: im, allowRescan: true })}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
-                              isDark
-                                ? 'bg-slate-900 border-slate-700 hover:bg-slate-800'
-                                : 'bg-white border-slate-300 hover:bg-slate-50'
-                            }`}
-                          >
-                            <Crop className="w-3.5 h-3.5" /> Cắt / Chỉnh
-                          </button>
-                          <button
-                            type="button"
-                            disabled={im.status === 'processing'}
-                            onClick={() => handleRunTranslateAll(im.id, false)}
-                            className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer disabled:opacity-50 ${
-                              isDark
-                                ? 'bg-slate-900 border-slate-700 hover:bg-slate-800'
-                                : 'bg-white border-slate-300 hover:bg-slate-50'
-                            }`}
-                          >
-                            <RefreshCw className="w-3.5 h-3.5" /> Quét &amp; Dịch lại
-                          </button>
+                        <div className="min-w-0">
+                          <div className="font-bold text-sm truncate" title={activeImage.name}>
+                            Ảnh {activeImageIdx + 1}: {activeImage.name}
+                          </div>
+                          <div className="text-[11px] opacity-65 mt-0.5">
+                            Bấm vào ảnh để phóng to (cuộn chuột tại con trỏ).
+                            {activeImage.revision ? ` • Bản #${activeImage.revision}` : ''}
+                          </div>
                         </div>
                       </div>
-
-                      {/* Thông báo lỗi nếu có */}
-                      {im.status === 'error' && (
-                        <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-sm text-rose-300">
-                          <div className="flex items-center gap-2">
-                            <AlertTriangle className="w-4 h-4 shrink-0" />
-                            <span>{im.errorMsg || 'Lỗi quét & dịch ảnh này.'}</span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleRunTranslateAll(im.id, false)}
-                            className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
-                          >
-                            Thử lại ngay
-                          </button>
-                        </div>
-                      )}
-
-                      {/* Nội dung chưa dịch / đang dịch / đã dịch */}
-                      <div
-                        className={`grid gap-4 ${
-                          showOriginalInResults ? 'grid-cols-1 xl:grid-cols-12' : 'grid-cols-1'
-                        }`}
-                      >
-                        {showOriginalInResults && (
-                          <div
-                            className={`xl:col-span-5 rounded-2xl border p-3 space-y-2 h-fit xl:sticky ${
-                              isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-                            }`}
-                            style={{
-                              top: `${
-                                headerHeight +
-                                (settings.stickyToolbar ? step3BarHeight : 0) +
-                                12
-                              }px`,
-                            }}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span
-                                className="text-xs font-bold truncate"
-                                title={im.name}
-                              >
-                                {im.name}
-                              </span>
-                              <div className="flex items-center gap-1 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() => setPreviewImage(im)}
-                                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
-                                    isDark
-                                      ? 'bg-slate-800 hover:bg-slate-700'
-                                      : 'bg-slate-100 hover:bg-slate-200'
-                                  }`}
-                                >
-                                  <Maximize2 className="w-3 h-3" /> Phóng to
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setShowOriginalInResults(false)}
-                                  className="p-1 rounded-lg opacity-70 hover:opacity-100 cursor-pointer"
-                                  title="Ẩn ảnh gốc"
-                                >
-                                  <X className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => setPreviewImage(im)}
-                              className="w-full rounded-xl overflow-hidden bg-black/30 cursor-zoom-in"
-                              title="Nhấn để phóng to ảnh (hỗ trợ cuộn chuột)"
-                            >
-                              <img
-                                src={im.dataUrl}
-                                alt={im.name}
-                                className="w-full max-h-[70vh] object-contain"
-                              />
-                            </button>
-                          </div>
-                        )}
-
-                        <div className={showOriginalInResults ? 'xl:col-span-7' : ''}>
-                          {im.status === 'done' && im.translation ? (
-                            <SectionOneDisplay
-                              imageId={im.id}
-                              imageLabel={`Ảnh ${i + 1}`}
-                              rawText={im.rawText}
-                              translation={im.translation}
-                              showPinyin={settings.showPinyin}
-                              pinyinDisplay={settings.pinyinDisplay}
-                              showTranslation={settings.showTranslation}
-                              layoutMode={settings.layoutMode}
-                              fontSize={settings.fontSize}
-                              isDark={isDark}
-                              stickyToolbar={settings.stickyToolbar}
-                              stickyTopOffset={
-                                headerHeight + (settings.stickyToolbar ? step3BarHeight : 0)
-                              }
-                              isScrolled={isScrolled}
-                              isMultiView={showAllResults}
-                              activeLinkedGroupKey={
-                                vocabPopup && vocabPopup.imageId === im.id
-                                  ? vocabPopup.linkedGroupKey
-                                  : null
-                              }
-                              onTogglePinyin={() => {
-                                captureScrollAnchor();
-                                setSettings((s) => ({ ...s, showPinyin: !s.showPinyin }));
-                              }}
-                              onChangePinyinDisplay={(m) => {
-                                captureScrollAnchor();
-                                setSettings((s) => ({ ...s, pinyinDisplay: m, showPinyin: true }));
-                              }}
-                              onToggleTranslation={() => {
-                                captureScrollAnchor();
-                                setSettings((s) => ({
-                                  ...s,
-                                  showTranslation: !s.showTranslation,
-                                }));
-                              }}
-                              onChangeLayoutMode={(lm) => {
-                                captureScrollAnchor();
-                                setSettings((s) => ({ ...s, layoutMode: lm }));
-                              }}
-                              onCopyRaw={() =>
-                                handleCopyText(
-                                  im.rawText,
-                                  'Đã sao chép văn bản Phồn thể gốc.'
-                                )
-                              }
-                              onCopyText={handleCopyText}
-                              onOpenVocab={handleOpenVocab}
-                              isFixingPinyin={Boolean(fixingPinyinIds[im.id])}
-                              isFixingVocab={Boolean(fixingVocabIds[im.id])}
-                              isFixingVi={Boolean(fixingViIds[im.id])}
-                              onFixPinyin={() => handleFixPinyin(im.id, activeBatch.id)}
-                              onFixVocab={() => handleFixVocab(im.id, activeBatch.id)}
-                              onFixVocabVi={() => handleFixVocabVi(im.id, activeBatch.id)}
-                            />
-                          ) : im.status === 'processing' ? (
-                            <div
-                              className={`rounded-2xl border p-12 text-center space-y-2 ${
-                                isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-                              }`}
-                            >
-                              <Loader2 className="w-7 h-7 animate-spin mx-auto text-indigo-400" />
-                              <div className="text-sm font-semibold">
-                                {im.statusNote || 'Đang quét ảnh & dịch bằng AI...'}
-                              </div>
-                            </div>
+                      <div className="flex flex-wrap items-center gap-1.5 no-print">
+                        <button
+                          type="button"
+                          onClick={() => setLightboxImage(activeImage)}
+                          className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                            isDark ? 'bg-slate-800 hover:bg-slate-700' : 'bg-slate-100 hover:bg-slate-200'
+                          }`}
+                        >
+                          <ZoomIn className="w-3.5 h-3.5" /> Phóng to
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditorTarget(activeImage)}
+                          className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                            isDark ? 'bg-slate-800 hover:bg-slate-700' : 'bg-slate-100 hover:bg-slate-200'
+                          }`}
+                        >
+                          <Crop className="w-3.5 h-3.5" /> Cắt ảnh
+                        </button>
+                        <button
+                          type="button"
+                          disabled={activeImage.isRefreshing || isBusyOcr}
+                          onClick={() =>
+                            handleRunTranslateAll(activeImage.id, false, { forceRefresh: true })
+                          }
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer disabled:opacity-60"
+                        >
+                          {activeImage.isRefreshing ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
                           ) : (
-                            <div
-                              className={`rounded-2xl border p-10 text-center space-y-3 ${
-                                isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-                              }`}
-                            >
-                              <p className="text-sm opacity-75">Ảnh này chưa được quét và dịch.</p>
-                              <button
-                                type="button"
-                                onClick={() => handleRunTranslateAll(im.id, false)}
-                                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold cursor-pointer"
-                              >
-                                <Sparkles className="w-4 h-4" /> Quét &amp; Dịch ảnh này
-                              </button>
-                            </div>
+                            <RefreshCw className="w-3.5 h-3.5" />
                           )}
+                          Quét &amp; Dịch lại
+                        </button>
+                      </div>
+                    </div>
+
+                    {activeImage.isRefreshing && activeImage.translation && (
+                      <div className="rounded-xl border border-indigo-500/40 bg-indigo-500/15 px-3.5 py-2 text-xs text-indigo-200 flex items-center gap-2">
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                        <span>
+                          {activeImage.statusNote || 'Đang quét & dịch lại ảnh này...'} (Bản cũ vẫn được giữ an toàn cho tới khi kết quả mới hợp lệ)
+                        </span>
+                      </div>
+                    )}
+
+                    {activeImage.errorMsg && activeImage.translation && !activeImage.isRefreshing && (
+                      <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-300 flex items-center gap-2">
+                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                        <span>{activeImage.errorMsg}</span>
+                      </div>
+                    )}
+
+                    <section
+                      ref={(el) => {
+                        if (el) cardTopRefs.current.set(activeImage.id, el);
+                        else cardTopRefs.current.delete(activeImage.id);
+                      }}
+                      className={`rounded-2xl border p-4 sm:p-5 space-y-4 ${
+                        isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200 shadow-sm'
+                      }`}
+                      style={{
+                        scrollMarginTop: `${(settings.stickyToolbar ? headerHeight + toolbarHeight : headerHeight) + 12}px`,
+                      }}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5 border-slate-700/40">
+                        <div className="flex items-center gap-2 font-extrabold text-sm sm:text-base">
+                          <AlignLeft className="w-4 h-4 text-indigo-400" />
+                          <span>Văn bản Phồn thể gốc &amp; Đối chiếu</span>
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyText(activeImage.rawText || '', 'Đã sao chép văn bản gốc.')}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer no-print ${
+                            isDark ? 'bg-slate-800 hover:bg-slate-700' : 'bg-slate-100 hover:bg-slate-200'
+                          }`}
+                        >
+                          <Copy className="w-3.5 h-3.5" /> Sao chép chữ gốc
+                        </button>
                       </div>
 
-                      {/* Nút Ảnh trước / Ảnh sau cuối mỗi thẻ */}
-                      {!showAllResults && images.length > 1 && (
-                        <div className="flex items-center justify-between pt-2 no-print">
+                      {activeImage.status === 'processing' && !activeImage.translation ? (
+                        <div className="py-12 flex flex-col items-center justify-center gap-3 text-center">
+                          <Loader2 className="w-8 h-8 animate-spin text-indigo-400" />
+                          <div className="text-sm font-bold">
+                            {activeImage.statusNote || 'Đang quét & dịch bằng AI...'}
+                          </div>
+                          <div className="text-xs opacity-60">
+                            Đang dùng JSON Schema nghiêm ngặt + tự động kiểm tra đủ câu.
+                          </div>
+                        </div>
+                      ) : activeImage.status === 'error' && !activeImage.translation ? (
+                        <div className="py-10 text-center space-y-3">
+                          <AlertTriangle className="w-8 h-8 text-rose-400 mx-auto" />
+                          <div className="text-sm font-bold text-rose-400">{activeImage.errorMsg}</div>
                           <button
                             type="button"
-                            disabled={i === 0}
-                            onClick={() => handleSelectStep3Image(Math.max(0, i - 1), true)}
-                            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer disabled:opacity-40 ${
-                              isDark
-                                ? 'bg-slate-900 border-slate-700 hover:bg-slate-800'
-                                : 'bg-white border-slate-300 hover:bg-slate-50'
-                            }`}
-                          >
-                            <ArrowLeft className="w-3.5 h-3.5" /> Ảnh trước
-                          </button>
-                          <button
-                            type="button"
-                            disabled={i >= images.length - 1}
                             onClick={() =>
-                              handleSelectStep3Image(Math.min(images.length - 1, i + 1), true)
+                              handleRunTranslateAll(activeImage.id, false, { forceRefresh: true })
                             }
-                            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer disabled:opacity-40 ${
-                              isDark
-                                ? 'bg-slate-900 border-slate-700 hover:bg-slate-800'
-                                : 'bg-white border-slate-300 hover:bg-slate-50'
-                            }`}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer"
                           >
-                            Ảnh sau <ArrowRight className="w-3.5 h-3.5" />
+                            <RefreshCw className="w-3.5 h-3.5" /> Thử quét &amp; dịch lại
+                          </button>
+                        </div>
+                      ) : activeImage.status === 'done' && activeImage.translation ? (
+                        <SectionOneDisplay
+                          key={`${activeImage.id}_rev_${activeImage.revision || 0}`}
+                          rawText={activeImage.rawText}
+                          translation={activeImage.translation}
+                          settings={settings}
+                          isDark={isDark}
+                          activeVocabTerm={popupLiveEntry?.term || vocabPopup?.entry?.term || ''}
+                          linkedHoverGroup={linkedHoverGroup}
+                          setLinkedHoverGroup={setLinkedHoverGroup}
+                          onOpenVocab={handleOpenVocab}
+                          onPatchMissingVocab={() => handlePatchMissingVocab(activeImage.id)}
+                          onPatchMissingPinyin={() => handlePatchMissingPinyin(activeImage.id)}
+                          onCompleteMissingTranslation={() => handleCompleteMissingTranslation(activeImage.id)}
+                          isCompletingTranslation={completingTransIds.has(activeImage.id)}
+                          isPatchingVocab={patchingVocabIds.has(activeImage.id)}
+                          isPatchingPinyin={patchingPinyinIds.has(activeImage.id)}
+                          completeness={activeCompleteness}
+                          pinyinData={activePinyinData}
+                          vocabCoverage={activeVocabCoverage}
+                          vocabTruncated={Boolean(activeImage.vocabTruncated)}
+                        />
+                      ) : (
+                        <div className="py-10 text-center space-y-3">
+                          <div className="text-sm opacity-75">Ảnh này chưa được dịch.</div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleRunTranslateAll(activeImage.id, Boolean(activeImage.rawText?.trim()))
+                            }
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer"
+                          >
+                            <Sparkles className="w-3.5 h-3.5" /> Quét &amp; Dịch ảnh này
                           </button>
                         </div>
                       )}
                     </section>
-                  ))}
-                </div>
+
+                    {activeSimplifiedWarnings.length > 0 && activeImage.status === 'done' && (
+                      <div
+                        className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs no-print ${
+                          isDark
+                            ? 'bg-amber-500/10 border-amber-500/35 text-amber-200'
+                            : 'bg-amber-50 border-amber-300 text-amber-900'
+                        }`}
+                      >
+                        <span>
+                          Lưu ý có thể sót chữ Giản thể:{' '}
+                          {activeSimplifiedWarnings.map((p) => `${p.simplified}→${p.traditional}`).join(', ')}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            let fixed = activeImage.rawText || '';
+                            activeSimplifiedWarnings.forEach((p) => {
+                              fixed = fixed.split(p.simplified).join(p.traditional);
+                            });
+                            updateImageInBatch(activeBatch.id, activeImage.id, { rawText: fixed });
+                            showToast('Đã chuyển chữ Giản thể sang Phồn thể.', 'success');
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold cursor-pointer"
+                        >
+                          Sửa sang Phồn thể
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
               </>
             )}
           </div>
         )}
       </main>
 
-      {/* CỬA SỔ NỔI TRA TỪ */}
+      {showScrollTop && (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          className="fixed bottom-5 left-5 z-40 p-2.5 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white shadow-xl cursor-pointer no-print"
+          title="Lên đầu trang"
+        >
+          <ArrowUp className="w-4 h-4" />
+        </button>
+      )}
+
       <VocabPopupWindow
         popup={vocabPopup}
-        entry={popupLiveEntry}
-        pinned={popupPinned}
-        pos={popupPos}
-        size={popupSize}
+        liveEntry={popupLiveEntry}
+        suggestedCompound={popupSuggestedCompound}
         isDark={isDark}
-        isFixingVi={Boolean(vocabPopup && fixingViIds[vocabPopup.imageId])}
-        onMove={setPopupPos}
-        onResize={setPopupSize}
-        onTogglePin={() => setPopupPinned((p) => !p)}
-        onReset={() => {
-          setPopupSize({ w: 340, h: 260 });
-          setPopupPos({ x: 40, y: 120 });
+        isLookingUp={isLookingUpWord}
+        lookupError={lookupError}
+        onClose={() => {
+          lookupReqIdRef.current += 1;
+          setIsLookingUpWord(false);
+          setVocabPopup(null);
+          setLinkedHoverGroup(null);
         }}
-        onClose={() => setVocabPopup(null)}
-        onCopyTerm={(txt) => handleCopyText(txt, `Đã sao chép "${txt}".`)}
-      />
-
-      {/* MODAL XEM ẢNH GỐC (CUỘN CHUỘT ZOOM) */}
-      <ImageLightboxModal
-        image={previewImage}
-        onClose={() => setPreviewImage(null)}
-        onEdit={(im) => setEditingImage({ image: im, allowRescan: step >= 2 })}
-      />
-
-      {/* MODAL CẮT / CHỈNH SỬA ẢNH */}
-      <ImageEditorModal
-        image={editingImage?.image || null}
-        allowRescan={Boolean(editingImage?.allowRescan)}
-        isDark={isDark}
-        onClose={() => setEditingImage(null)}
-        onSave={async (newUrl, rescanAfter) => {
-          const target = editingImage?.image;
-          if (!target) return;
-          updateImageInBatch(activeBatch.id, target.id, { dataUrl: newUrl });
-          showToast('Đã lưu ảnh đã chỉnh sửa.', 'success');
-          if (rescanAfter) {
-            await sleep(80);
-            handleRunTranslateAll(target.id, false);
-          }
+        onQuickLookup={handleQuickWordLookup}
+        onSelectCompound={(compoundEntry) => {
+          lookupReqIdRef.current += 1;
+          setIsLookingUpWord(false);
+          setLookupError('');
+          setVocabPopup((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  entry: compoundEntry,
+                }
+              : prev
+          );
         }}
+        onCopy={(txt) => handleCopyText(txt, 'Đã sao chép mục từ.')}
       />
 
-      {/* MODAL CÀI ĐẶT AI */}
       <SettingsModal
         open={settingsOpen}
         settings={settings}
@@ -7020,134 +8783,80 @@ function DichPhonTheApp() {
         onClose={() => setSettingsOpen(false)}
         onSave={(next) => {
           setSettings(next);
-          showToast('Đã lưu cài đặt AI.', 'success');
+          showToast('Đã lưu cài đặt AI & hiển thị.', 'success');
         }}
         onToast={showToast}
       />
 
-      {/* MODAL LỊCH SỬ ĐÃ LƯU */}
       <HistoryModal
         open={historyOpen}
         batches={batches}
         savedBatchIds={savedBatchIds}
         folders={folders}
-        activeBatchId={activeBatch?.id}
+        activeBatchId={activeBatch.id}
         isDark={isDark}
         saveHistoryEnabled={saveHistoryEnabled}
         draftBatch={draftBatch}
         onClose={() => setHistoryOpen(false)}
-        onSelectBatch={(id) => {
-          activeBatchIdRef.current = id;
-          setActiveBatchId(id);
-          setSelectedImageIdx(0);
-          setShowAllResults(false);
-          const b = batchesRef.current.find((x) => x.id === id);
-          if (b?.images?.some((im) => im.status === 'done')) setStep(3);
-          else if (b?.images?.length > 0) setStep(1);
-        }}
-        onDeleteBatch={(id) =>
-          setConfirmState({
-            open: true,
-            title: 'Xóa đợt dịch khỏi lịch sử?',
-            message: 'Hành động này không thể hoàn tác.',
-            confirmText: 'Xóa vĩnh viễn',
-            onConfirm: async () => {
-              await deleteBatchFromDb(id);
-              setSavedBatchIds((old) => {
-                const s = new Set(old);
-                s.delete(id);
-                savedBatchIdsRef.current = s;
-                return s;
-              });
-              setBatches((prev) => {
-                const rest = prev.filter((b) => b.id !== id);
-                if (activeBatchIdRef.current === id) {
-                  const fallback = rest[0] || createEmptyBatch(1);
-                  activeBatchIdRef.current = fallback.id;
-                  setActiveBatchId(fallback.id);
-                  return rest.length > 0 ? rest : [fallback];
-                }
-                return rest;
-              });
-              setConfirmState({ open: false });
-              showToast('Đã xóa đợt dịch.', 'success');
-            },
-          })
-        }
-        onRenameBatch={(id, title) => {
-          setBatches((prev) =>
-            prev.map((b) => {
-              if (b.id !== id) return b;
-              const next = { ...b, title, updatedAt: Date.now() };
-              if (savedBatchIdsRef.current.has(id)) saveBatchToDb(next);
-              return next;
-            })
-          );
-        }}
-        onTogglePinBatch={(id) => {
-          setBatches((prev) =>
-            prev.map((b) => {
-              if (b.id !== id) return b;
-              const next = { ...b, pinned: !b.pinned, updatedAt: Date.now() };
-              if (savedBatchIdsRef.current.has(id)) saveBatchToDb(next);
-              return next;
-            })
-          );
-        }}
-        onMoveBatchFolder={(id, folderId) => {
-          setBatches((prev) =>
-            prev.map((b) => {
-              if (b.id !== id) return b;
-              const next = { ...b, folderId, updatedAt: Date.now() };
-              if (savedBatchIdsRef.current.has(id)) saveBatchToDb(next);
-              return next;
-            })
-          );
-        }}
+        onSelectBatch={handleSelectBatch}
+        onDeleteBatch={handleDeleteBatch}
+        onRenameBatch={(id, title) => updateBatchById(id, { title })}
+        onTogglePinBatch={(id) => updateBatchById(id, (b) => ({ ...b, pinned: !b.pinned }))}
+        onMoveBatchFolder={(id, folderId) => updateBatchById(id, { folderId })}
         onCreateFolder={async (name) => {
           const folder = { id: uid('fld'), name, createdAt: Date.now() };
           await saveFolderToDb(folder);
           setFolders((prev) => [...prev, folder]);
           showToast(`Đã tạo thư mục "${name}".`, 'success');
         }}
-        onDeleteFolder={async (folderId) => {
-          await deleteFolderFromDb(folderId);
-          setFolders((prev) => prev.filter((f) => f.id !== folderId));
-          setBatches((prev) =>
-            prev.map((b) => {
-              if (b.folderId !== folderId) return b;
-              const next = { ...b, folderId: null };
-              if (savedBatchIdsRef.current.has(b.id)) saveBatchToDb(next);
-              return next;
-            })
-          );
+        onDeleteFolder={async (fId) => {
+          await deleteFolderFromDb(fId);
+          setFolders((prev) => prev.filter((f) => f.id !== fId));
+          batches
+            .filter((b) => b.folderId === fId)
+            .forEach((b) => updateBatchById(b.id, { folderId: null }));
         }}
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}
       />
 
-      {/* HỘP XÁC NHẬN & TOAST */}
+      <ImageLightboxModal
+        image={lightboxImage}
+        onClose={() => setLightboxImage(null)}
+        onEdit={(img) => setEditorTarget(img)}
+      />
+
+      <ImageEditorModal
+        image={editorTarget}
+        isDark={isDark}
+        allowRescan={Boolean(editorTarget && settings.apiKey?.trim())}
+        onClose={() => setEditorTarget(null)}
+        onSave={async (newUrl, rescanAfter) => {
+          if (!editorTarget || !activeBatch) return;
+          const targetId = editorTarget.id;
+          invalidateImageCaches(targetId);
+          updateImageInBatch(activeBatch.id, targetId, { dataUrl: newUrl });
+          showToast('Đã cập nhật ảnh.', 'success');
+          if (rescanAfter) {
+            setStep(3);
+            setActiveImageId(targetId);
+            // Truyền allowShorter: true vì người dùng vừa Crop ảnh nhỏ lại
+            await handleRunTranslateAll(targetId, false, {
+              forceRefresh: true,
+              overrideDataUrl: newUrl,
+              allowShorter: true,
+            });
+          }
+        }}
+      />
+
       <ConfirmModal
         state={confirmState}
         isDark={isDark}
         onCancel={() => setConfirmState({ open: false })}
         onConfirm={() => confirmState.onConfirm?.()}
       />
-      {showScrollTop && (
-        <button
-          type="button"
-          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-          className={`fixed bottom-5 left-5 z-[35] inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-full border shadow-2xl text-xs font-bold cursor-pointer transition hover:scale-105 no-print ${
-            isDark
-              ? 'bg-slate-900 border-indigo-500/60 text-indigo-300 hover:bg-slate-800'
-              : 'bg-white border-indigo-400 text-indigo-700 hover:bg-indigo-50'
-          }`}
-          title="Cuộn nhanh lên đầu trang"
-        >
-          <ArrowUp className="w-4 h-4" />
-          <span className="hidden sm:inline">Lên đầu trang</span>
-        </button>
-      )}
+
       <ToastBanner toast={toast} onClose={() => setToast(null)} />
     </div>
   );
@@ -7156,7 +8865,7 @@ function DichPhonTheApp() {
 export default function App() {
   return (
     <ErrorBoundary>
-      <DichPhonTheApp />
+      <MainApp />
     </ErrorBoundary>
   );
 }
